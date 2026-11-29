@@ -4,6 +4,676 @@
   },
   "interactions": [
     {
+      "description": "abertura aprovada",
+      "providerStates": [
+        {
+          "name": "turma de abertura com aprovação automática"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "requestId": "44444444-4444-4444-8444-444444444444",
+          "status": "APPROVED"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.requestId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
+      "description": "abertura com campo inválido",
+      "providerStates": [
+        {
+          "name": "turma de abertura com aprovação automática"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "111.111.111-11",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "VALIDATION_ERROR",
+          "correlationId": "corr-12345678",
+          "errors": [
+            {
+              "field": "cpf"
+            }
+          ]
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 400
+      }
+    },
+    {
+      "description": "abertura com código inválido",
+      "providerStates": [
+        {
+          "name": "turma de abertura que exige código"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "enrollmentCode": "ZZZZ-ZZZZ-ZZZZ",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "ENROLLMENT_CODE_INVALID",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 422
+      }
+    },
+    {
+      "description": "abertura com e-mail já usado",
+      "providerStates": [
+        {
+          "name": "turma de abertura com e-mail já usado"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "ONBOARDING_DUPLICATE",
+          "correlationId": "corr-12345678",
+          "errors": [
+            {
+              "field": "email"
+            }
+          ]
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      }
+    },
+    {
+      "description": "abertura em turma arquivada",
+      "providerStates": [
+        {
+          "name": "turma de abertura arquivada"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "WORKSPACE_ARCHIVED",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      }
+    },
+    {
+      "description": "abertura em turma desconhecida",
+      "providerStates": [
+        {
+          "name": "sem turma de abertura"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "RESOURCE_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      }
+    },
+    {
+      "description": "abertura pendente",
+      "providerStates": [
+        {
+          "name": "turma de abertura com aprovação manual"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "requestId": "44444444-4444-4444-8444-444444444444",
+          "status": "PENDING",
+          "statusCredential": "ABCD-EFGH-JKMN-PQRS-TVWX",
+          "statusCredentialExpiresAt": "2026-11-30T12:00:00.000Z"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.requestId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.statusCredential": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){4}$"
+                }
+              ]
+            },
+            "$.statusCredentialExpiresAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
+      "description": "abertura por menor de idade",
+      "providerStates": [
+        {
+          "name": "turma de abertura com aprovação automática"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2020-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "ONBOARDING_UNDERAGE",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 422
+      }
+    },
+    {
+      "description": "abertura sem o código exigido",
+      "providerStates": [
+        {
+          "name": "turma de abertura que exige código"
+        }
+      ],
+      "request": {
+        "body": {
+          "alias": "turma-abertura",
+          "birthDate": "2000-01-31",
+          "cpf": "529.982.247-25",
+          "email": "nova@contrato.test",
+          "name": "Pessoa de Contrato",
+          "password": "senha de contrato longa",
+          "phone": "11987654321"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests"
+      },
+      "response": {
+        "body": {
+          "code": "ENROLLMENT_CODE_REQUIRED",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 422
+      }
+    },
+    {
       "description": "banco indisponível",
       "providerStates": [
         {
@@ -52,6 +722,57 @@
           }
         },
         "status": 503
+      }
+    },
+    {
+      "description": "cliente sem conta",
+      "providerStates": [
+        {
+          "name": "sessão de cliente sem conta"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me"
+      },
+      "response": {
+        "body": {
+          "code": "RESOURCE_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
       }
     },
     {
@@ -285,6 +1006,209 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "consulta com credencial errada",
+      "providerStates": [
+        {
+          "name": "solicitação pendente com credencial de consulta"
+        }
+      ],
+      "request": {
+        "body": {
+          "credential": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ",
+          "requestId": "44444444-4444-4444-8444-444444444444"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests/status"
+      },
+      "response": {
+        "body": {
+          "code": "RESOURCE_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      }
+    },
+    {
+      "description": "consulta da solicitação",
+      "providerStates": [
+        {
+          "name": "solicitação pendente com credencial de consulta"
+        }
+      ],
+      "request": {
+        "body": {
+          "credential": "ABCD-EFGH-JKMN-PQRS-TVWX",
+          "requestId": "44444444-4444-4444-8444-444444444444"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_preauth=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_preauth=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/onboarding/requests/status"
+      },
+      "response": {
+        "body": {
+          "requestId": "44444444-4444-4444-8444-444444444444",
+          "status": "PENDING"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(PENDING|APPROVED|REJECTED)$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "conta própria",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com conta e extrato"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me"
+      },
+      "response": {
+        "body": {
+          "accountId": "66666666-6666-4666-8666-666666666666",
+          "balance": "25.00",
+          "currency": "BRL",
+          "status": "ACTIVE"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.balance": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(ACTIVE|BLOCKED)$"
                 }
               ]
             }
@@ -532,6 +1456,364 @@
           }
         },
         "status": 404
+      }
+    },
+    {
+      "description": "extrato",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com conta e extrato"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me/statement"
+      },
+      "response": {
+        "body": {
+          "accountId": "66666666-6666-4666-8666-666666666666",
+          "items": [
+            {
+              "amount": "1.00",
+              "direction": "CREDIT",
+              "entryId": "77777777-7777-4777-8777-777777777777",
+              "modality": null,
+              "occurredAt": "2026-11-29T12:00:00.000Z",
+              "operationId": "88888888-8888-4888-8888-888888888888",
+              "reversesOperationId": null,
+              "status": "COMPLETED",
+              "type": "EDUCATIONAL_CREDIT"
+            }
+          ],
+          "nextCursor": "s1.4102444800000.ffffffff-ffff-4fff-bfff-ffffffffffff"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.items[*].amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].direction": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(CREDIT|DEBIT)$"
+                }
+              ]
+            },
+            "$.items[*].entryId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].modality": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.items[*].occurredAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].operationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].reversesOperationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.items[*].type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(EDUCATIONAL_CREDIT|TRANSFER|REVERSAL)$"
+                }
+              ]
+            },
+            "$.nextCursor": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "extrato sem conta",
+      "providerStates": [
+        {
+          "name": "sessão de cliente sem conta"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me/statement"
+      },
+      "response": {
+        "body": {
+          "code": "RESOURCE_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      }
+    },
+    {
+      "description": "extrato, página seguinte",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com conta e extrato"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me/statement",
+        "query": {
+          "cursor": [
+            "s1.4102444800000.ffffffff-ffff-4fff-bfff-ffffffffffff"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "accountId": "66666666-6666-4666-8666-666666666666",
+          "items": [
+            {
+              "amount": "1.00",
+              "direction": "CREDIT",
+              "entryId": "77777777-7777-4777-8777-777777777777",
+              "modality": null,
+              "occurredAt": "2026-11-29T12:00:00.000Z",
+              "operationId": "88888888-8888-4888-8888-888888888888",
+              "reversesOperationId": null,
+              "status": "COMPLETED",
+              "type": "EDUCATIONAL_CREDIT"
+            }
+          ],
+          "nextCursor": "s1.4102444800000.eeeeeeee-eeee-4eee-beee-eeeeeeeeeeee"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.items[*].amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].direction": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(CREDIT|DEBIT)$"
+                }
+              ]
+            },
+            "$.items[*].entryId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].modality": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.items[*].occurredAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].operationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].reversesOperationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.items[*].type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(EDUCATIONAL_CREDIT|TRANSFER|REVERSAL)$"
+                }
+              ]
+            },
+            "$.nextCursor": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       }
     },
     {

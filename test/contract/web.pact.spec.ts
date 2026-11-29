@@ -10,6 +10,9 @@ import { AuthenticationError } from '../../src/authentication/domain/errors.js';
 import { csrfToken } from '../../src/authentication/http/csrf.js';
 import { RandomSessionSecrets } from '../../src/authentication/adapters/random-session-secrets.js';
 import { issueTemporaryCredential } from '../../src/administration/adapters/temporary-credential-sql.js';
+import { hashStatusCredential } from '../../src/onboarding/domain/status-credential.js';
+import { PrismaPaymentExecutionStore } from '../../src/payment-execution/adapters/prisma-payment-execution.store.js';
+import { PaymentExecutionService } from '../../src/payment-execution/application/payment-execution.service.js';
 import { startApp } from '../integration/authentication/http-support.js';
 import { type AuthHarness, authHarness } from '../integration/authentication/support.js';
 
@@ -20,8 +23,17 @@ const FACILITATOR = '33333333-3333-4333-8333-333333333333';
 const ALIAS = 'turma-contrato';
 const PASSWORD = 'senha de contrato longa';
 const WRONG_TOKEN = 'X'.repeat(43);
+const CUSTOMER_WITHOUT_ACCOUNT = '55555555-5555-4555-8555-555555555555';
 const customer = { alias: ALIAS, email: 'cliente@contrato.test' };
+const customerWithoutAccount = { alias: ALIAS, email: 'sem-conta@contrato.test' };
 const facilitator = { alias: null, email: 'facilitador@contrato.test' };
+// Abertura de conta e consulta da solicitação.
+const ONBOARDING_ALIAS = 'turma-abertura';
+const APPLICANT_EMAIL = 'nova@contrato.test';
+const REQUEST = '44444444-4444-4444-8444-444444444444';
+const STATUS_CREDENTIAL = 'ABCD-EFGH-JKMN-PQRS-TVWX';
+/** Lançamentos da conta do cliente: mais de duas páginas de 20. */
+const STATEMENT_ENTRIES = 45;
 
 interface ProxiedRequest {
   readonly method: string;
@@ -33,11 +45,13 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
   let server: { app: NestExpressApplication; url: string };
   let hash: string;
   let context: { cookie: string | null; secret: string };
+  let pe: PaymentExecutionService;
 
   beforeAll(async () => {
     h = await authHarness();
     server = await startApp({ COOKIE_TRANSPORT: 'local-http' });
     hash = await new Argon2PasswordHasher().hash(PASSWORD);
+    pe = new PaymentExecutionService(new PrismaPaymentExecutionStore(h.app.client));
   });
 
   afterAll(async () => {
@@ -53,6 +67,7 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     await db.workspace.upsert({ where: { id: WORKSPACE }, create: { id: WORKSPACE, alias: ALIAS }, update: {} });
     const people = [
       { id: CUSTOMER, profile: 'CUSTOMER' as const, email: customer.email, workspaceId: WORKSPACE },
+      { id: CUSTOMER_WITHOUT_ACCOUNT, profile: 'CUSTOMER' as const, email: customerWithoutAccount.email, workspaceId: WORKSPACE },
       { id: FACILITATOR, profile: 'FACILITATOR' as const, email: facilitator.email, workspaceId: null },
     ];
     for (const person of people) {
@@ -64,6 +79,8 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     await db.workspaceMembership.updateMany({ where: { identityId: FACILITATOR }, data: { status: 'REVOKED' } });
     await link(WORKSPACE);
     await db.authenticationControl.deleteMany();
+    // Solicitações, clientes e contas não são apagáveis: a turma de abertura é sempre nova, e a anterior perde o alias.
+    await db.workspace.updateMany({ where: { alias: ONBOARDING_ALIAS }, data: { alias: null } });
     // Contexto pré-autenticado, para login.
     const secret = new RandomSessionSecrets().generate();
     context = { cookie: `finbank_preauth=${secret}`, secret };
@@ -83,6 +100,28 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
 
   async function issue(identityId: string): Promise<void> {
     await h.db.client.$transaction((tx) => issueTemporaryCredential(tx, identityId, hash, 1));
+  }
+
+  /** Turma nova com o alias da abertura (por padrão `ISOLATED`, sem código e com aprovação automática). */
+  async function onboardingWorkspace(data: { modality?: 'SHARED' | 'ISOLATED'; status?: 'ACTIVE' | 'ARCHIVED' } = {}): Promise<string> {
+    return (await h.db.client.workspace.create({ data: { alias: ONBOARDING_ALIAS, ...data }, select: { id: true } })).id;
+  }
+
+  /** Conta do cliente aberta pelo PaymentExecution, com créditos educacionais reais. */
+  async function customerAccountWithEntries(): Promise<void> {
+    const db = h.db.client;
+    let link = await db.customerAccount.findUnique({ where: { identityId: CUSTOMER } });
+    if (link === null) {
+      if ((await db.account.count({ where: { workspaceId: WORKSPACE, kind: 'CONTRA' } })) === 0) {
+        await pe.openAccount(WORKSPACE, 'CONTRA');
+      }
+      const opened = await pe.openAccount(WORKSPACE, 'STANDARD');
+      link = await db.customerAccount.create({ data: { identityId: CUSTOMER, workspaceId: WORKSPACE, accountId: opened.id } });
+    }
+    const existing = await db.ledgerEntry.count({ where: { accountId: link.accountId } });
+    for (let i = existing; i < STATEMENT_ENTRIES; i += 1) {
+      await pe.credit({ workspaceId: WORKSPACE, operationKey: `contrato-extrato-${i}`, accountId: link.accountId, amountCents: 100n });
+    }
   }
 
   const state = (prepare: () => Promise<unknown>) => async () => {
@@ -138,6 +177,33 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       await h.db.client.workspaceMembership.updateMany({ where: { identityId: FACILITATOR }, data: { status: 'REVOKED' } });
       await enter(facilitator);
     }),
+    'sem turma de abertura': state(() => Promise.resolve()),
+    'turma de abertura com aprovação automática': state(() => onboardingWorkspace()),
+    'turma de abertura com aprovação manual': state(async () => {
+      const workspaceId = await onboardingWorkspace();
+      await h.db.client.onboardingPolicyRevision.create({ data: { workspaceId, revision: 1, mode: 'MANUAL', createdBy: FACILITATOR } });
+    }),
+    'turma de abertura que exige código': state(() => onboardingWorkspace({ modality: 'SHARED' })),
+    'turma de abertura arquivada': state(() => onboardingWorkspace({ status: 'ARCHIVED' })),
+    'turma de abertura com e-mail já usado': state(async () => {
+      const workspaceId = await onboardingWorkspace();
+      await h.db.client.userIdentity.create({ data: { profile: 'CUSTOMER', status: 'ACTIVE', email: APPLICANT_EMAIL, workspaceId } });
+    }),
+    'solicitação pendente com credencial de consulta': state(async () => {
+      await h.db.client.onboardingRequest.createMany({
+        skipDuplicates: true,
+        data: [{
+          id: REQUEST, workspaceId: WORKSPACE, status: 'PENDING', name: 'Pessoa de Contrato', cpf: '52998224725', birthDate: new Date('2000-01-31'),
+          email: 'pendente@contrato.test', phone: '11987654321', passwordHash: hash, businessDate: new Date('2026-11-29'), clockRevision: 0,
+          statusCredentialHash: hashStatusCredential(STATUS_CREDENTIAL), statusCredentialExpiresAt: new Date(Date.now() + 3_600_000),
+        }],
+      });
+    }),
+    'sessão de cliente com conta e extrato': state(async () => {
+      await customerAccountWithEntries();
+      await enter(customer);
+    }),
+    'sessão de cliente sem conta': state(() => enter(customerWithoutAccount)),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });
       await enter(facilitator);
