@@ -10,6 +10,7 @@ import { AuthenticationError } from '../../src/authentication/domain/errors.js';
 import { csrfToken } from '../../src/authentication/http/csrf.js';
 import { RandomSessionSecrets } from '../../src/authentication/adapters/random-session-secrets.js';
 import { issueTemporaryCredential } from '../../src/administration/adapters/temporary-credential-sql.js';
+import { hashEnrollmentCode } from '../../src/enrollment/domain/enrollment-code.js';
 import { hashStatusCredential } from '../../src/onboarding/domain/status-credential.js';
 import { PrismaPaymentExecutionStore } from '../../src/payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionService } from '../../src/payment-execution/application/payment-execution.service.js';
@@ -32,6 +33,19 @@ const ONBOARDING_ALIAS = 'turma-abertura';
 const APPLICANT_EMAIL = 'nova@contrato.test';
 const REQUEST = '44444444-4444-4444-8444-444444444444';
 const STATUS_CREDENTIAL = 'ABCD-EFGH-JKMN-PQRS-TVWX';
+// Turma e solicitações: uma turma própria por escrita com revisão; solicitações com identificador fixo.
+const WS_POLICY = '9a000000-0000-4000-8000-000000000001';
+const WS_POLICY_CONFLICT = '9a000000-0000-4000-8000-000000000002';
+const WS_ARCHIVED = '9a000000-0000-4000-8000-000000000003';
+const WS_CLOCK = '9a000000-0000-4000-8000-000000000004';
+const WS_CLOCK_CONFLICT = '9a000000-0000-4000-8000-000000000005';
+const WS_ALL = '9a000000-0000-4000-8000-000000000006';
+const R_LISTED = '9b000000-0000-4000-8000-000000000001';
+const R_APPROVE = '9b000000-0000-4000-8000-000000000002';
+const R_REJECT = '9b000000-0000-4000-8000-000000000003';
+const R_DECIDED = '9b000000-0000-4000-8000-000000000004';
+const R_TAKEN = '9b000000-0000-4000-8000-000000000005';
+const TAKEN_EMAIL = 'ja-usado@contrato.test';
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
 
@@ -124,6 +138,34 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     }
   }
 
+  /** Turma vinculada ao facilitador, criada uma vez por execução (banco novo a cada verificação). */
+  async function linkedWorkspace(id: string, status: 'ACTIVE' | 'ARCHIVED' = 'ACTIVE'): Promise<void> {
+    await h.db.client.workspace.upsert({ where: { id }, create: { id, status }, update: {} });
+    await link(id);
+  }
+
+  /** CPF sintético válido a partir de nove dígitos. */
+  function cpf(base: string): string {
+    const digits = base.split('').map(Number);
+    const check = (numbers: number[]): number => {
+      const rest = (numbers.reduce((sum, n, i) => sum + n * (numbers.length + 1 - i), 0) * 10) % 11;
+      return rest === 10 ? 0 : rest;
+    };
+    const first = check(digits);
+    return [...digits, first, check([...digits, first])].join('');
+  }
+
+  /** Solicitação gravada pelo dono (a execução não decide por aqui), por padrão no workspace do contrato. */
+  async function onboardingRequest(id: string, email: string, cpfBase: string, status: 'PENDING' | 'REJECTED' = 'PENDING', workspaceId = WORKSPACE): Promise<void> {
+    await h.db.client.onboardingRequest.createMany({
+      skipDuplicates: true,
+      data: [{
+        id, workspaceId, status, name: 'Pessoa Listada', cpf: cpf(cpfBase), birthDate: new Date('2000-01-31'), email, phone: '11987654321',
+        passwordHash: hash, businessDate: new Date('2026-11-29'), clockRevision: 0, ...(status === 'PENDING' ? {} : { decidedAt: new Date() }),
+      }],
+    });
+  }
+
   const state = (prepare: () => Promise<unknown>) => async () => {
     await reset();
     await prepare();
@@ -204,6 +246,58 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       await enter(customer);
     }),
     'sessão de cliente sem conta': state(() => enter(customerWithoutAccount)),
+    'sessão de facilitador com turma na revisão inicial': state(async () => {
+      await linkedWorkspace(WS_POLICY);
+      await linkedWorkspace(WS_CLOCK);
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com política já alterada': state(async () => {
+      await linkedWorkspace(WS_POLICY_CONFLICT);
+      await h.db.client.onboardingPolicyRevision.createMany({ skipDuplicates: true, data: [{ workspaceId: WS_POLICY_CONFLICT, revision: 1, mode: 'MANUAL', createdBy: FACILITATOR }] });
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com turma arquivada': state(async () => {
+      await linkedWorkspace(WS_ARCHIVED, 'ARCHIVED');
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com relógio já alterado': state(async () => {
+      await linkedWorkspace(WS_CLOCK_CONFLICT);
+      await h.db.client.simulationClockRevision.createMany({
+        skipDuplicates: true, data: [{ workspaceId: WS_CLOCK_CONFLICT, revision: 1, businessDate: new Date('2030-01-01'), createdBy: FACILITATOR }],
+      });
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com código de inscrição': state(async () => {
+      const last = await h.db.client.workspaceEnrollmentCode.findFirst({ where: { workspaceId: WORKSPACE }, orderBy: { revision: 'desc' } });
+      if (last?.codeHash == null) {
+        await h.db.client.workspaceEnrollmentCode.create({
+          data: { workspaceId: WORKSPACE, revision: (last?.revision ?? 0) + 1, codeHash: hashEnrollmentCode('ABCDEFGHJKMN'), createdBy: FACILITATOR },
+        });
+      }
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com solicitação pendente': state(async () => {
+      await onboardingRequest(R_LISTED, 'listada@contrato.test', '111444777');
+      await onboardingRequest(R_APPROVE, 'aprovar@contrato.test', '222555888');
+      await onboardingRequest(R_REJECT, 'rejeitar@contrato.test', '333666999');
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com turma de uma solicitação': state(async () => {
+      await linkedWorkspace(WS_ALL);
+      await onboardingRequest('9b000000-0000-4000-8000-000000000006', 'unica@contrato.test', '666999333', 'PENDING', WS_ALL);
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com solicitação já decidida': state(async () => {
+      await onboardingRequest(R_DECIDED, 'decidida@contrato.test', '444777111', 'REJECTED');
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com solicitação de e-mail já usado': state(async () => {
+      await onboardingRequest(R_TAKEN, TAKEN_EMAIL, '555888222');
+      if ((await h.db.client.userIdentity.count({ where: { workspaceId: WORKSPACE, email: TAKEN_EMAIL } })) === 0) {
+        await h.db.client.userIdentity.create({ data: { profile: 'CUSTOMER', status: 'ACTIVE', email: TAKEN_EMAIL, workspaceId: WORKSPACE } });
+      }
+      await enter(facilitator);
+    }),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });
       await enter(facilitator);
@@ -221,7 +315,7 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
         // Escrita sem corpo: o navegador envia tamanho zero; o proxy do Pact, transferência em blocos.
         if (request.headers['content-type'] === undefined) {
           delete request.headers['transfer-encoding'];
-          if (request.method === 'POST') {
+          if (request.method === 'POST' || request.method === 'DELETE') {
             request.headers['content-length'] = '0';
           }
         }
