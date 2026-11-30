@@ -2490,6 +2490,167 @@
       }
     },
     {
+      "description": "comprovante de PIX",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com PIX já confirmado"
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/api/v1/pix/payments/${paymentId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/pix/payments/9d000000-0000-4000-8000-000000000201"
+      },
+      "response": {
+        "body": {
+          "amount": "2.00",
+          "createdAt": "2026-11-30T15:00:00.000Z",
+          "currency": "BRL",
+          "keyType": "CPF",
+          "modality": "PIX_KEY",
+          "paymentId": "9d000000-0000-4000-8000-000000000201",
+          "recipient": {
+            "document": "***.602.380-**",
+            "name": "Pessoa Recebedora"
+          },
+          "rejectionReason": null,
+          "status": "COMPLETED"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.paymentId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "comprovante de PIX alheio",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com conta e extrato"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/pix/payments/9d000000-0000-4000-8000-0000000002ff"
+      },
+      "response": {
+        "body": {
+          "code": "RESOURCE_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      }
+    },
+    {
       "description": "conceder crédito",
       "providerStates": [
         {
@@ -2737,6 +2898,384 @@
           }
         },
         "status": 200
+      }
+    },
+    {
+      "description": "confirmar PIX",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com saldo e chave de destinatário"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "1.00",
+          "key": "71460238001",
+          "keyRef": "9b000000-0000-4000-8000-000000000201",
+          "keyType": "CPF"
+        },
+        "generators": {
+          "body": {
+            "$.keyRef": {
+              "expression": "${keyRef}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "Idempotency-Key": "chave-contrato-pix-pagamento-1",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "body": {
+            "$.keyRef": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "Idempotency-Key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{8,128}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments"
+      },
+      "response": {
+        "body": {
+          "amount": "1.00",
+          "createdAt": "2026-11-30T15:00:00.000Z",
+          "currency": "BRL",
+          "keyType": "CPF",
+          "modality": "PIX_KEY",
+          "paymentId": "9d000000-0000-4000-8000-000000000201",
+          "recipient": {
+            "document": "***.602.380-**",
+            "name": "Pessoa Recebedora"
+          },
+          "rejectionReason": null,
+          "status": "COMPLETED"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.paymentId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
+      "description": "confirmar PIX sem saldo",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com saldo e chave de destinatário"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "999999.00",
+          "key": "71460238001",
+          "keyRef": "9b000000-0000-4000-8000-000000000201",
+          "keyType": "CPF"
+        },
+        "generators": {
+          "body": {
+            "$.keyRef": {
+              "expression": "${keyRef}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "Idempotency-Key": "chave-contrato-pix-sem-saldo",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "body": {
+            "$.keyRef": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "Idempotency-Key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{8,128}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments"
+      },
+      "response": {
+        "body": {
+          "amount": "999999.00",
+          "createdAt": "2026-11-30T15:00:00.000Z",
+          "currency": "BRL",
+          "keyType": "CPF",
+          "modality": "PIX_KEY",
+          "paymentId": "9d000000-0000-4000-8000-000000000201",
+          "recipient": {
+            "document": "***.602.380-**",
+            "name": "Pessoa Recebedora"
+          },
+          "rejectionReason": "INSUFFICIENT_FUNDS",
+          "status": "REJECTED"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.paymentId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
+      "description": "confirmação de PIX com chave usada para outro conteúdo",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com PIX já confirmado"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "3.00",
+          "key": "71460238001",
+          "keyRef": "9b000000-0000-4000-8000-000000000201",
+          "keyType": "CPF"
+        },
+        "generators": {
+          "body": {
+            "$.keyRef": {
+              "expression": "${keyRef}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "Idempotency-Key": "chave-contrato-pix-pagamento-repetida",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "body": {
+            "$.keyRef": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "Idempotency-Key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{8,128}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments"
+      },
+      "response": {
+        "body": {
+          "code": "IDEMPOTENCY_CONFLICT",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
       }
     },
     {
@@ -4067,6 +4606,162 @@
       }
     },
     {
+      "description": "extrato com período",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com conta e extrato"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me/statement",
+        "query": {
+          "from": [
+            "2000-01-01"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "accountId": "66666666-6666-4666-8666-666666666666",
+          "items": [
+            {
+              "amount": "1.00",
+              "direction": "CREDIT",
+              "entryId": "77777777-7777-4777-8777-777777777777",
+              "modality": null,
+              "occurredAt": "2026-11-29T12:00:00.000Z",
+              "operationId": "88888888-8888-4888-8888-888888888888",
+              "reversesOperationId": null,
+              "status": "COMPLETED",
+              "type": "EDUCATIONAL_CREDIT"
+            }
+          ],
+          "nextCursor": "s1.4102444800000.ffffffff-ffff-4fff-bfff-ffffffffffff"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.items[*].amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].direction": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(CREDIT|DEBIT)$"
+                }
+              ]
+            },
+            "$.items[*].entryId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].modality": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.items[*].occurredAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].operationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].reversesOperationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.items[*].type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(EDUCATIONAL_CREDIT|TRANSFER|REVERSAL)$"
+                }
+              ]
+            },
+            "$.nextCursor": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "extrato do cliente pelo facilitador",
       "providerStates": [
         {
@@ -4508,6 +5203,162 @@
               ]
             }
           }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "histórico de PIX filtrado",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com PIX já confirmado"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/pix/payments",
+        "query": {
+          "from": [
+            "2026-01-01"
+          ],
+          "status": [
+            "COMPLETED"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "items": [
+            {
+              "amount": "2.00",
+              "createdAt": "2026-11-30T15:00:00.000Z",
+              "currency": "BRL",
+              "keyType": "CPF",
+              "modality": "PIX_KEY",
+              "paymentId": "9d000000-0000-4000-8000-000000000201",
+              "recipient": {
+                "document": "***.602.380-**",
+                "name": "Pessoa Recebedora"
+              },
+              "rejectionReason": null,
+              "status": "COMPLETED"
+            }
+          ],
+          "nextCursor": null
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.items[*].amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].paymentId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.items[*].recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "histórico de PIX vazio",
+      "providerStates": [
+        {
+          "name": "sessão de cliente sem cadastro aprovado"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/pix/payments"
+      },
+      "response": {
+        "body": {
+          "items": [],
+          "nextCursor": null
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
         },
         "status": 200
       }
@@ -5431,6 +6282,297 @@
       }
     },
     {
+      "description": "prévia de PIX",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com saldo e chave de destinatário"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "10.00",
+          "key": "71460238001",
+          "keyType": "CPF"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments/preview"
+      },
+      "response": {
+        "body": {
+          "amount": "10.00",
+          "currency": "BRL",
+          "keyRef": "9b000000-0000-4000-8000-000000000201",
+          "keyType": "CPF",
+          "recipient": {
+            "document": "***.602.380-**",
+            "name": "Pessoa Recebedora"
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.keyRef": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "prévia de PIX com conta bloqueada",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com conta bloqueada e chave"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "10.00",
+          "key": "71460238001",
+          "keyType": "CPF"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments/preview"
+      },
+      "response": {
+        "body": {
+          "code": "ACCOUNT_BLOCKED",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      }
+    },
+    {
+      "description": "prévia de PIX para a própria chave",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com cadastro aprovado e chaves"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "10.00",
+          "key": "39053344705",
+          "keyType": "CPF"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments/preview"
+      },
+      "response": {
+        "body": {
+          "code": "PIX_SELF_TRANSFER_NOT_ALLOWED",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 422
+      }
+    },
+    {
+      "description": "prévia de PIX para chave inexistente",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com saldo e chave de destinatário"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "10.00",
+          "key": "52998224725",
+          "keyType": "CPF"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments/preview"
+      },
+      "response": {
+        "body": {
+          "code": "PIX_KEY_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      }
+    },
+    {
       "description": "reativar cliente",
       "providerStates": [
         {
@@ -5884,6 +7026,147 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "repetir confirmação de PIX",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com PIX já confirmado"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "2.00",
+          "key": "71460238001",
+          "keyRef": "9b000000-0000-4000-8000-000000000201",
+          "keyType": "CPF"
+        },
+        "generators": {
+          "body": {
+            "$.keyRef": {
+              "expression": "${keyRef}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "Idempotency-Key": "chave-contrato-pix-pagamento-repetida",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "body": {
+            "$.keyRef": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "Idempotency-Key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{8,128}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments"
+      },
+      "response": {
+        "body": {
+          "amount": "2.00",
+          "createdAt": "2026-11-30T15:00:00.000Z",
+          "currency": "BRL",
+          "keyType": "CPF",
+          "modality": "PIX_KEY",
+          "paymentId": "9d000000-0000-4000-8000-000000000201",
+          "recipient": {
+            "document": "***.602.380-**",
+            "name": "Pessoa Recebedora"
+          },
+          "rejectionReason": null,
+          "status": "COMPLETED"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.paymentId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             }

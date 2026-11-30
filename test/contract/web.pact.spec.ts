@@ -60,6 +60,13 @@ const CUSTOMER_REPLAY = '9c000000-0000-4000-8000-000000000003';
 const customerUnregistered = { alias: ALIAS, email: 'sem-cadastro@contrato.test' };
 const customerReplay = { alias: ALIAS, email: 'repeticao@contrato.test' };
 const REUSED_PIX_KEY = 'chave-contrato-pix-repetida';
+// PIX por chave: pagador e recebedor próprios (o extrato do cliente do contrato não recebe transferências).
+const CUSTOMER_PAYER = '9c000000-0000-4000-8000-000000000004';
+const CUSTOMER_PAYEE = '9c000000-0000-4000-8000-000000000005';
+const PAYEE_REQUEST = '9b000000-0000-4000-8000-000000000102';
+const PAYEE_CPF = '71460238001';
+const customerPayer = { alias: ALIAS, email: 'pagador@contrato.test' };
+const REUSED_PAYMENT_KEY = 'chave-contrato-pix-pagamento-repetida';
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
 
@@ -219,6 +226,37 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       select: { id: true },
     });
     return created.id;
+  }
+
+  /** Pagador com saldo e sessão; recebedor com cadastro aprovado e chave CPF ativa. Devolve a referência da chave. */
+  async function payerAndPayee(): Promise<string> {
+    const db = h.db.client;
+    if ((await db.account.count({ where: { workspaceId: WORKSPACE, kind: 'CONTRA' } })) === 0) {
+      await pe.openAccount(WORKSPACE, 'CONTRA');
+    }
+    await extraCustomer(CUSTOMER_PAYER, customerPayer.email);
+    await extraCustomer(CUSTOMER_PAYEE, 'recebedor@contrato.test');
+    const payer = await db.customerAccount.findUniqueOrThrow({ where: { identityId: CUSTOMER_PAYER } });
+    const payee = await db.customerAccount.findUniqueOrThrow({ where: { identityId: CUSTOMER_PAYEE } });
+    await db.account.updateMany({ where: { id: { in: [payer.accountId, payee.accountId] } }, data: { status: 'ACTIVE' } });
+    const { balanceCents } = await db.account.findUniqueOrThrow({ where: { id: payer.accountId } });
+    if (balanceCents < 5_000n) {
+      await pe.credit({ workspaceId: WORKSPACE, operationKey: `contrato-pagador-${randomUUID()}`, accountId: payer.accountId, amountCents: 10_000n });
+    }
+    await db.onboardingRequest.createMany({
+      skipDuplicates: true,
+      data: [{
+        id: PAYEE_REQUEST, workspaceId: WORKSPACE, status: 'APPROVED', name: 'Pessoa Recebedora', cpf: PAYEE_CPF, birthDate: new Date('1992-04-10'),
+        email: 'recebedor@contrato.test', phone: '11912345678', passwordHash: hash, businessDate: new Date('2026-11-29'), clockRevision: 0, identityId: CUSTOMER_PAYEE, decidedAt: new Date(),
+      }],
+    });
+    const active = await db.pixKey.findFirst({ where: { identityId: CUSTOMER_PAYEE, status: 'ACTIVE' } });
+    const keyRef = active?.id ?? (await db.pixKey.create({
+      data: { workspaceId: WORKSPACE, identityId: CUSTOMER_PAYEE, accountId: payee.accountId, type: 'CPF', value: PAYEE_CPF, status: 'ACTIVE', idempotencyKey: `estado-${randomUUID()}`, requestFingerprint: 'a'.repeat(64) },
+      select: { id: true },
+    })).id;
+    await enter(customerPayer);
+    return keyRef;
   }
 
   const state = (prepare: () => Promise<unknown>) => async (): Promise<unknown> => {
@@ -451,6 +489,19 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       await pixKeyOf(await customerWithRegistration(), 'CPF', CONTRACT_CPF);
       await enter(facilitator);
     }),
+    'sessão de cliente com saldo e chave de destinatário': state(async () => ({ keyRef: await payerAndPayee() })),
+    'sessão de cliente com PIX já confirmado': state(async () => {
+      const keyRef = await payerAndPayee();
+      // Confirmação real por HTTP com a chave de idempotência; a interação repete a mesma intenção (ou outra, para o conflito).
+      const response = await fetch(`${server.url}/api/v1/pix/payments`, {
+        method: 'POST',
+        headers: { cookie: context.cookie ?? '', 'x-csrf-token': csrfToken(context.secret), 'content-type': 'application/json', 'idempotency-key': REUSED_PAYMENT_KEY },
+        body: JSON.stringify({ keyType: 'CPF', key: PAYEE_CPF, amount: '2.00', keyRef }),
+      });
+      expect([200, 201]).toContain(response.status);
+      const { paymentId } = (await response.json()) as { paymentId: string };
+      return { keyRef, paymentId };
+    }),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });
       await enter(facilitator);
@@ -466,11 +517,9 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       // Só estados que criam identificador devolvem valores para o pacto; os demais não devolvem nada.
       stateHandlers: Object.fromEntries(Object.entries(STATES).map(([name, prepare]) => [name, async (): Promise<Record<string, string> | undefined> => {
         const value = await prepare();
-        const ids = typeof value === 'object' && value !== null ? (value as { preparationId?: unknown; keyId?: unknown }) : {};
-        if (typeof ids.preparationId === 'string') {
-          return { preparationId: ids.preparationId };
-        }
-        return typeof ids.keyId === 'string' ? { keyId: ids.keyId } : undefined;
+        // Só identificadores criados pelo estado (texto) seguem para o pacto.
+        const ids = typeof value === 'object' && value !== null ? Object.entries(value).filter(([, v]) => typeof v === 'string') : [];
+        return ids.length === 0 ? undefined : Object.fromEntries(ids);
       }])),
       requestFilter: (request: ProxiedRequest, _response: unknown, next: () => void) => {
         // Escrita sem corpo: o navegador envia tamanho zero; o proxy do Pact, transferência em blocos.
