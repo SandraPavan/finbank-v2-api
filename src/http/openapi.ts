@@ -141,6 +141,30 @@ const CUSTOMER_FIELDS = {
 };
 const CSRF_TOKEN = { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' };
 
+/** Relatório da preparação; as credenciais só aparecem na resposta da criação. */
+const PREPARATION_FIELDS = (withCredentials: boolean) => ({
+  preparationId: { type: 'string', format: 'uuid' },
+  workspaceId: { type: 'string', format: 'uuid' },
+  alias: text,
+  modality: { type: 'string', enum: ['SHARED', 'ISOLATED'] },
+  seed: fields({ seedId: text, version: { type: 'integer', minimum: 1 } }),
+  parameters: fields({ customers: { type: 'integer' }, initialCredit: MONEY }),
+  createdAt: { type: 'string', format: 'date-time' },
+  customers: {
+    type: 'array',
+    items: fields({
+      reference: { type: 'string', pattern: '^customer:[a-z]{2,30}$' },
+      customerId: { type: 'string', format: 'uuid' },
+      email: text,
+      accountId: { type: 'string', format: 'uuid' },
+      initialBalance: MONEY,
+      ...(withCredentials
+        ? { temporaryCredential: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){4}$' }, credentialExpiresAt: { type: 'string', format: 'date-time' } }
+        : {}),
+    }),
+  },
+});
+
 export const OPENAPI_DOCUMENT = {
   openapi: '3.1.0',
   info: {
@@ -233,6 +257,42 @@ export const OPENAPI_DOCUMENT = {
         responses: {
           200: { description: 'Página, por ordem de criação', headers: CORRELATION, content: json('WorkspacePage') },
           ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
+    },
+    '/api/v1/facilitator/seed-catalog': {
+      get: {
+        operationId: 'getSeedCatalog',
+        summary: 'Seeds de preparação de turma, com parâmetros e limites do ambiente',
+        security: SESSION_SECURITY,
+        responses: {
+          200: { description: 'Catálogo', headers: CORRELATION, content: json('SeedCatalog') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspace-preparations': {
+      post: {
+        operationId: 'prepareWorkspace',
+        summary: 'Cria turma nova preenchida a partir de seed, numa transação; o facilitador fica vinculado. Sem reset',
+        security: SESSION_SECURITY,
+        parameters: CSRF_PARAMETER,
+        requestBody: { required: true, content: json('WorkspacePreparationRequest') },
+        responses: {
+          201: { description: 'Relatório com as credenciais temporárias, mostradas só nesta resposta', headers: CORRELATION, content: json('PreparedWorkspace') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'WORKSPACE_ALIAS_TAKEN', 'CREDIT_LIMIT_EXCEEDED'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspace-preparations/{preparationId}': {
+      get: {
+        operationId: 'getWorkspacePreparation',
+        summary: 'Relatório da preparação, sem credenciais; só para o autor com vínculo ativo',
+        security: SESSION_SECURITY,
+        parameters: [{ name: 'preparationId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          200: { description: 'Relatório', headers: CORRELATION, content: json('WorkspacePreparation') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
         },
       },
     },
@@ -707,6 +767,31 @@ export const OPENAPI_DOCUMENT = {
         balance: MONEY,
         currency: { type: 'string', enum: ['BRL'] },
       }),
+      SeedCatalog: fields({
+        items: {
+          type: 'array',
+          items: fields({
+            seedId: text,
+            version: { type: 'integer', minimum: 1 },
+            description: text,
+            parameters: fields({
+              customers: fields({ min: { type: 'integer' }, max: { type: 'integer' }, default: { type: 'integer' } }),
+              initialCredit: fields({ min: MONEY, max: MONEY, default: MONEY }),
+            }),
+            creates: { type: 'array', items: text },
+          }),
+        },
+      }),
+      WorkspacePreparationRequest: fields({
+        seedId: text,
+        seedVersion: { type: 'integer', minimum: 1 },
+        alias: { type: 'string', description: '3 a 40 letras minúsculas, números ou hífens; único' },
+        modality: { type: 'string', enum: ['SHARED', 'ISOLATED'] },
+        customers: { type: 'integer', description: 'Limites do seed (turma-basica: 1 a 10)' },
+        initialCredit: { ...MONEY, description: 'Crédito inicial por cliente; 0.00 = nenhum; no máximo o limite por crédito' },
+      }),
+      WorkspacePreparation: fields(PREPARATION_FIELDS(false)),
+      PreparedWorkspace: fields(PREPARATION_FIELDS(true)),
       Statement: fields({
         accountId: { type: 'string', format: 'uuid' },
         items: {

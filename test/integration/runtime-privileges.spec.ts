@@ -82,6 +82,8 @@ describe('papel de execução no PostgreSQL', () => {
       'workspace:SELECT',
       'workspace_enrollment_code:SELECT',
       'workspace_membership:SELECT',
+      'workspace_preparation:SELECT',
+      'workspace_preparation_item:SELECT',
     ]);
 
     const columns = await h.db.client.$queryRaw<{ grant: string }[]>`
@@ -180,7 +182,35 @@ describe('papel de execução no PostgreSQL', () => {
       'workspace_enrollment_code.created_by:INSERT',
       'workspace_enrollment_code.revision:INSERT',
       'workspace_enrollment_code.workspace_id:INSERT',
+      'workspace_preparation.correlation_id:INSERT',
+      'workspace_preparation.created_by:INSERT',
+      'workspace_preparation.customers:INSERT',
+      'workspace_preparation.initial_credit_cents:INSERT',
+      'workspace_preparation.seed_id:INSERT',
+      'workspace_preparation.seed_version:INSERT',
+      'workspace_preparation.workspace_id:INSERT',
+      'workspace_preparation_item.account_id:INSERT',
+      'workspace_preparation_item.identity_id:INSERT',
+      'workspace_preparation_item.operation_id:INSERT',
+      'workspace_preparation_item.preparation_id:INSERT',
+      'workspace_preparation_item.reference:INSERT',
+      'workspace_preparation_item.workspace_id:INSERT',
     ]);
+
+    // Funções: só a preparação de turma, executada com os privilégios do dono e restrita ao facilitador ativo informado.
+    const routines = await h.db.client.$queryRaw<{ grant: string }[]>`
+      SELECT p.proname || ':' || a.privilege_type AS "grant"
+        FROM pg_proc p
+        CROSS JOIN LATERAL aclexplode(p.proacl) a
+        JOIN pg_roles r ON r.oid = a.grantee
+       WHERE p.pronamespace = 'public'::regnamespace AND r.rolname = ${GROUP}
+       ORDER BY 1`;
+    expect(routines.map((r) => r.grant)).toEqual(['create_prepared_workspace:EXECUTE']);
+    const [definer] = await h.db.client.$queryRaw<{ secdef: boolean; config: string[] | null; publicExecute: boolean }[]>`
+      SELECT p.prosecdef AS "secdef", p.proconfig AS "config",
+             EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0) AS "publicExecute"
+        FROM pg_proc p WHERE p.proname = 'create_prepared_workspace'`;
+    expect(definer).toEqual({ secdef: true, config: ['search_path=pg_catalog, public'], publicExecute: false });
 
     const [publicGrants] = await h.db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS "total"

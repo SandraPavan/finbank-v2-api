@@ -73,6 +73,8 @@ describe('migrações Prisma em banco descartável', () => {
         'model Workspace',
         'model WorkspaceEnrollmentCode',
         'model WorkspaceMembership',
+        'model WorkspacePreparation',
+        'model WorkspacePreparationItem',
       ].sort(),
     );
   });
@@ -101,6 +103,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261206000000_account_status_change', finished: true },
       { migration_name: '20261207000000_educational_credit', finished: true },
       { migration_name: '20261208000000_ledger_entry_statement_index', finished: true },
+      { migration_name: '20261209000000_workspace_preparation', finished: true },
     ]);
   });
 
@@ -109,7 +112,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(20);
+    expect(rows[0]?.total).toBe(21);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -149,6 +152,8 @@ describe('migrações Prisma em banco descartável', () => {
       'workspace',
       'workspace_enrollment_code',
       'workspace_membership',
+      'workspace_preparation',
+      'workspace_preparation_item',
     ]);
   });
 
@@ -200,6 +205,8 @@ describe('migrações Prisma em banco descartável', () => {
       'workspace_enrollment_code_hash_format',
       'workspace_enrollment_code_number',
       'workspace_membership_facilitator_only',
+      'workspace_preparation_item_shape',
+      'workspace_preparation_shape',
     ]);
 
     const triggers = await db.client.$queryRaw<{ tgname: string; deferred: boolean }[]>`
@@ -246,6 +253,11 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'workspace_enrollment_code_no_truncate', deferred: false },
       { tgname: 'workspace_id_immutable', deferred: false },
       { tgname: 'workspace_modality_immutable', deferred: false },
+      { tgname: 'workspace_preparation_immutable', deferred: false },
+      { tgname: 'workspace_preparation_item_immutable', deferred: false },
+      { tgname: 'workspace_preparation_item_no_truncate', deferred: false },
+      { tgname: 'workspace_preparation_item_same_workspace', deferred: false },
+      { tgname: 'workspace_preparation_no_truncate', deferred: false },
     ]);
 
     const partial = await db.client.$queryRaw<{ indexdef: string }[]>`

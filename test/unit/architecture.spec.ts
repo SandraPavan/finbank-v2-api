@@ -196,7 +196,7 @@ describe('arquitetura da autorização', () => {
     }
   });
 
-  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding e do relógio', () => {
+  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio e da preparação', () => {
     const users = files.filter((f) => !f.path.startsWith('access/') && imports(f.text).some((s) => /\/access\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'administration/http/facilitator-customers.controller.ts',
@@ -208,6 +208,7 @@ describe('arquitetura da autorização', () => {
       'onboarding/http/onboarding-administration.controller.ts',
       'onboarding/http/onboarding.controller.ts',
       'simulation-clock/http/simulation-clock.controller.ts',
+      'workspace-preparation/http/workspace-preparation.controller.ts',
     ]);
   });
 
@@ -250,11 +251,17 @@ describe('arquitetura da administração', () => {
     }
   });
 
-  it('nada fora da linha de comando cria vínculo administrativo ou workspace; identidade e senha só ela e a aprovação do onboarding', () => {
+  it('nada fora da linha de comando insere vínculo administrativo ou workspace (a preparação usa só a função dedicada); identidade e senha só ela, a aprovação do onboarding e a preparação', () => {
     const admin = files.filter((f) => /INSERT INTO "(workspace_membership|workspace)"/.test(f.text));
     expect(admin.map((f) => f.path)).toEqual(['administration/adapters/prisma-operator.store.ts']);
+    const prepared = files.filter((f) => /create_prepared_workspace/.test(f.text));
+    expect(prepared.map((f) => f.path)).toEqual(['workspace-preparation/adapters/prisma-workspace-preparation.store.ts']);
     const identities = files.filter((f) => /INSERT INTO "(user_identity|password_credential)"/.test(f.text));
-    expect(identities.map((f) => f.path).sort()).toEqual(['administration/adapters/prisma-operator.store.ts', 'onboarding/adapters/prisma-onboarding.store.ts']);
+    expect(identities.map((f) => f.path).sort()).toEqual([
+      'administration/adapters/prisma-operator.store.ts',
+      'onboarding/adapters/prisma-onboarding.store.ts',
+      'workspace-preparation/adapters/prisma-workspace-preparation.store.ts',
+    ]);
   });
 });
 
@@ -413,10 +420,12 @@ describe('abertura de conta do cliente', () => {
       'bank-account/adapters/prisma-bank-account.store.ts',
       'bank-account/adapters/prisma-educational-credit.store.ts',
       'onboarding/adapters/prisma-onboarding.store.ts',
+      'workspace-preparation/adapters/prisma-workspace-preparation.store.ts',
     ]);
     const uses = users.flatMap((f) => [...f.text.matchAll(/import \{([^}]+)\} from '[^']*payment-execution\/adapters[^']*'/g)].map((m) => m[1]?.trim()));
     expect(uses.flatMap((u) => (u ?? '').split(',').map((x) => x.trim())).sort()).toEqual([
-      'changeAccountStatus', 'creditWithin', 'ensureContraAccount', 'openCustomerAccount', 'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount',
+      'changeAccountStatus', 'creditWithin', 'creditWithin', 'ensureContraAccount', 'ensureContraAccount', 'openCustomerAccount', 'openCustomerAccount',
+      'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount',
     ]);
   });
 });

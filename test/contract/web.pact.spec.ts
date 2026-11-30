@@ -176,12 +176,12 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     });
   }
 
-  const state = (prepare: () => Promise<unknown>) => async () => {
+  const state = (prepare: () => Promise<unknown>) => async (): Promise<unknown> => {
     await reset();
-    await prepare();
+    return prepare();
   };
 
-  const STATES: Record<string, () => Promise<void>> = {
+  const STATES: Record<string, () => Promise<unknown>> = {
     'sem sessão': state(() => Promise.resolve((context = { cookie: null, secret: '' }))),
     'cliente com senha': state(() => Promise.resolve()),
     'facilitador com senha': state(() => Promise.resolve()),
@@ -297,6 +297,18 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       });
       expect([200, 201]).toContain(response.status);
     }),
+    'sessão de facilitador com turma preparada': state(async () => {
+      await enter(facilitator);
+      // Preparação real por HTTP; o identificador criado vai para o caminho da interação (fromProviderState).
+      const response = await fetch(`${server.url}/api/v1/facilitator/workspace-preparations`, {
+        method: 'POST',
+        headers: { cookie: context.cookie ?? '', 'x-csrf-token': csrfToken(context.secret), 'content-type': 'application/json' },
+        body: JSON.stringify({ seedId: 'turma-basica', seedVersion: 1, alias: 'turma-relatorio-contrato', modality: 'ISOLATED', customers: 2, initialCredit: '100.00' }),
+      });
+      expect(response.status).toBe(201);
+      const prepared = (await response.json()) as { preparationId: string };
+      return { preparationId: prepared.preparationId };
+    }),
     'sessão de facilitador com turma na revisão inicial': state(async () => {
       await linkedWorkspace(WS_POLICY);
       await linkedWorkspace(WS_CLOCK);
@@ -361,7 +373,12 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       providerBaseUrl: server.url,
       pactUrls: [resolve('test/contract/pacts/finbank-v2-web-finbank-v2-api.json')],
       logLevel: 'error',
-      stateHandlers: Object.fromEntries(Object.entries(STATES).map(([name, prepare]) => [name, async () => void (await prepare())])),
+      // Só estados que criam identificador devolvem valores para o pacto; os demais não devolvem nada.
+      stateHandlers: Object.fromEntries(Object.entries(STATES).map(([name, prepare]) => [name, async () => {
+        const value = await prepare();
+        const id = typeof value === 'object' && value !== null ? (value as { preparationId?: unknown }).preparationId : undefined;
+        return typeof id === 'string' ? { preparationId: id } : undefined;
+      }])),
       requestFilter: (request: ProxiedRequest, _response: unknown, next: () => void) => {
         // Escrita sem corpo: o navegador envia tamanho zero; o proxy do Pact, transferência em blocos.
         if (request.headers['content-type'] === undefined) {

@@ -15,6 +15,7 @@ export const PROBLEMS = {
   CONFIGURATION_CONFLICT: [409, 'A configuração mudou depois da revisão informada'],
   IDENTITY_STATE_CONFLICT: [409, 'O estado da identidade não permite a operação'],
   WORKSPACE_ARCHIVED: [409, 'Workspace arquivado não aceita a operação'],
+  WORKSPACE_ALIAS_TAKEN: [409, 'Código de turma já em uso'],
   ACCOUNT_BLOCKED: [409, 'Conta bloqueada para movimentações'],
   IDEMPOTENCY_CONFLICT: [409, 'Chave de idempotência já usada com outro conteúdo'],
   ONBOARDING_DUPLICATE: [409, 'CPF ou e-mail já cadastrado neste workspace'],
