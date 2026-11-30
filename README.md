@@ -410,3 +410,12 @@ Nenhum segredo entra na imagem: `DATABASE_URL` é fornecida quando o container r
 ## Preparação de turma a partir de seed (DEV-036)
 
 `GET /api/v1/facilitator/seed-catalog`, `POST /api/v1/facilitator/workspace-preparations` e `GET /api/v1/facilitator/workspace-preparations/{id}`, só para facilitador. O seed `turma-basica` v1 (`src/workspace-preparation/domain/seed.ts`) é declarativo e imutável: de 1 a 10 clientes fictícios (`customer:ana`…, `@example.test`), cada um com conta comum aberta com saldo zero e um crédito educacional inicial pelo PaymentExecution (R$ 0,00 a o limite por crédito). Tudo numa transação: turma e vínculo pela função `create_prepared_workspace` (`SECURITY DEFINER`, `search_path` fixo, só para facilitador ativo; a execução não tem `INSERT` em `workspace` nem em `workspace_membership`), clientes com credencial temporária (hash Argon2id calculado fora da transação), contas, créditos, auditoria e registro só de inserção (`workspace_preparation`, `workspace_preparation_item`). As credenciais aparecem só na resposta da preparação; o relatório nunca as repete. Sem reset de turma existente.
+
+## Simulação integral: sem rede externa (DEV-037)
+
+Tudo é simulado dentro do FinBank V2: nenhum módulo chama Banco Central, SPI, DICT, bancos, gateways ou consultas cadastrais. Duas guardas protegem isso:
+
+- **No código (`test/unit/simulation-guard.spec.ts`, roda no `verify`):** nenhum arquivo de `src/` importa `http`, `https`, `http2`, `net`, `tls`, `dgram` ou `dns` (com ou sem `node:`) nem cliente de rede (`axios`, `undici`, `got`, `node-fetch`, `ws`…), nem usa `fetch`, `WebSocket`, `XMLHttpRequest` ou `EventSource`. A única exceção é `src/healthcheck.ts`, que consulta a própria API em `127.0.0.1` (conferido). As dependências de produção ficam travadas numa lista revisada; a configuração lê exatamente as variáveis revisadas, e nenhum nome sugere integração externa. Uma dependência ou variável nova exige atualizar a lista na história que a traz.
+- **Nos testes (`test/support/network-guard.ts`, carregado por `setupFiles` nas suítes de unidade, integração e contrato):** conexões de saída para destinos que não sejam loopback ou socket local recebem erro no socket na hora (`NetworkGuardError`), sem DNS nem tráfego. O PostgreSQL de teste (testcontainers em `localhost`), o Docker (socket local) e o Pact (loopback) continuam funcionando. O `globalSetup`, que sobe o container, fica fora da guarda.
+
+O `npm audit` do `verify` consulta o registro do npm: é ferramenta de desenvolvimento, não comportamento da aplicação.

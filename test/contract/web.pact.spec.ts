@@ -15,6 +15,7 @@ import { hashStatusCredential } from '../../src/onboarding/domain/status-credent
 import { PrismaPaymentExecutionStore } from '../../src/payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionService } from '../../src/payment-execution/application/payment-execution.service.js';
 import { startApp } from '../integration/authentication/http-support.js';
+import { networkGuardActive } from '../support/network-guard.js';
 import { type AuthHarness, authHarness } from '../integration/authentication/support.js';
 
 // Identificadores e dados combinados com o consumidor.
@@ -403,4 +404,9 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
 // Sanidade: sem banco de testes a verificação não tem sentido.
 it('usa PostgreSQL real', () => {
   expect(inject('databaseUrl')).toMatch(/^postgres/);
+});
+
+// Simulação integral: a verificação roda com a guarda de rede dos testes carregada.
+it('roda com a guarda de rede ativa', () => {
+  expect(networkGuardActive()).toBe(true);
 });

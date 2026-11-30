@@ -1,3 +1,4 @@
+import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { DatabaseUnavailableError } from '../../src/persistence/database-errors.js';
@@ -82,13 +83,27 @@ describe('PrismaService — PostgreSQL real', () => {
     expect((error as DatabaseUnavailableError).code).toBe('28P01');
   });
 
+  // Host que aceita a conexão e nunca responde, em loopback (simulação integral: sem destino externo).
   it('respeita o timeout de conexão quando o host não responde', async () => {
-    const service = new PrismaService({
-      databaseUrl: 'postgresql://u:senha-x@10.255.255.1:5432/db',
-      connectionTimeoutMs: 1_000,
-    });
-    const started = Date.now();
-    await expect(service.onModuleInit()).rejects.toBeInstanceOf(DatabaseUnavailableError);
-    expect(Date.now() - started).toBeLessThan(10_000);
+    const accepted = new Set<Socket>();
+    const silent = createServer((socket) => accepted.add(socket));
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const { port } = silent.address() as AddressInfo;
+    try {
+      const service = new PrismaService({
+        databaseUrl: `postgresql://u:senha-x@127.0.0.1:${port}/db`,
+        connectionTimeoutMs: 1_000,
+      });
+      const started = Date.now();
+      await expect(service.onModuleInit()).rejects.toBeInstanceOf(DatabaseUnavailableError);
+      const elapsed = Date.now() - started;
+      expect(elapsed).toBeGreaterThanOrEqual(900);
+      expect(elapsed).toBeLessThan(10_000);
+    } finally {
+      for (const socket of accepted) {
+        socket.destroy();
+      }
+      await new Promise((resolve) => silent.close(resolve));
+    }
   });
 });
