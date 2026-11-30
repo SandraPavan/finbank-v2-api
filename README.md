@@ -41,6 +41,8 @@ npm run test:contract         # verifica o contrato da interface web (Pact) com 
 npm run verify                # audit:prod + lint + typecheck + test + build (sem Docker; requer rede)
 ```
 
+**Limpeza depois dos testes:** o `test:integration` usa containers descartáveis (testcontainers), removidos ao fim. Para ver o que restou no Docker e o que pode ser limpo, rode `scripts/cleanup-advice.sh` no `finbank-v2-infra`, que só recomenda e não remove nada.
+
 **Qualidade:** ESLint com `--max-warnings 0`, typecheck estrito, Vitest e PostgreSQL real nos testes de integração. Os testes cobrem o comportamento correto. Não há meta percentual de cobertura. Os testes de contrato HTTP (PactumJS) dos health checks fazem parte de `test:integration`.
 
 ## Dependências e auditoria (DEV-013)
