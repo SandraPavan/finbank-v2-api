@@ -25,7 +25,7 @@ export interface StoredCredit {
 
 export type CreditResult =
   | { readonly kind: 'CREDITED'; readonly credit: StoredCredit; readonly replayed: boolean }
-  | { readonly kind: 'NOT_FOUND' | 'DENIED' | 'ARCHIVED' | 'BLOCKED' | 'LIMIT' | 'CONFLICT' };
+  | { readonly kind: 'NOT_FOUND' | 'DENIED' | 'ARCHIVED' | 'BLOCKED' | 'INTEGRITY_HOLD' | 'LIMIT' | 'CONFLICT' };
 
 /** Porta de persistência. */
 export interface EducationalCreditStore {
@@ -47,7 +47,14 @@ export interface CreditView {
   readonly replayed: boolean;
 }
 
-export type EducationalCreditErrorCode = 'NOT_FOUND' | 'ACCESS_LOST' | 'WORKSPACE_ARCHIVED' | 'ACCOUNT_BLOCKED' | 'LIMIT_EXCEEDED' | 'IDEMPOTENCY_CONFLICT';
+export type EducationalCreditErrorCode =
+  | 'NOT_FOUND'
+  | 'ACCESS_LOST'
+  | 'WORKSPACE_ARCHIVED'
+  | 'ACCOUNT_BLOCKED'
+  | 'INTEGRITY_HOLD'
+  | 'LIMIT_EXCEEDED'
+  | 'IDEMPOTENCY_CONFLICT';
 
 export class EducationalCreditError extends Error {
   constructor(readonly code: EducationalCreditErrorCode) {
@@ -90,6 +97,8 @@ export class EducationalCreditService {
         throw new EducationalCreditError('WORKSPACE_ARCHIVED');
       case 'BLOCKED':
         throw new EducationalCreditError('ACCOUNT_BLOCKED');
+      case 'INTEGRITY_HOLD':
+        throw new EducationalCreditError('INTEGRITY_HOLD');
       case 'LIMIT':
         throw new EducationalCreditError('LIMIT_EXCEEDED');
       case 'CONFLICT':

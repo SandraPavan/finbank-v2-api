@@ -41,6 +41,26 @@ describe('argumentos da linha de comando', () => {
     expect((error as Error).message).toBe('Comando inválido');
   });
 
+  it('comandos de integridade: reconciliar, listar e liberar a conta ou a turma, com justificativa', () => {
+    expect(parseCommand(['reconcile', '--alias', 'turma'])).toEqual({ name: 'reconcile', alias: 'turma' });
+    expect(parseCommand(['integrity', 'list', '--alias=turma'])).toEqual({ name: 'integrity list', alias: 'turma' });
+    expect(parseCommand(['integrity', 'release', '--alias', 'turma', '--account', 'conta', '--justification', 'texto da justificativa'])).toEqual({
+      name: 'integrity release', alias: 'turma', account: 'conta', justification: 'texto da justificativa',
+    });
+    expect(parseCommand(['integrity', 'release', '--workspace', '--alias', 'turma', '--justification', 'texto'])).toEqual({
+      name: 'integrity release', alias: 'turma', account: null, justification: 'texto',
+    });
+    for (const args of [
+      ['reconcile'], ['integrity'], ['integrity', 'release', '--alias', 't', '--justification', 'j'], ['integrity', 'release', '--alias', 't', '--workspace'],
+      ['integrity', 'release', '--alias', 't', '--workspace', '--workspace', '--justification', 'j'], ['integrity', 'release', '--alias', 't', '--account', 'a', '--workspace', '--justification', 'j'],
+      ['integrity', 'release', '--alias', 't', '--workspace=sim', '--justification', 'j'], ['reconcile', '--alias', 't', '--email', 'a@b'],
+      ['membership', 'grant', '--alias', 'a', '--email', 'a@b', '--justification', 'j'], ['customer', 'create', '--alias', 'a', '--email', 'a@b', '--account', 'x'],
+    ]) {
+      expect(() => parseCommand(args), args.join(' ')).toThrow(UsageError);
+    }
+    expect(USAGE).toContain('integrity release --alias <alias> (--account <conta> | --workspace) --justification <texto>');
+  });
+
   it('o uso não oferece opção de senha', () => {
     expect(USAGE).not.toMatch(/--(password|senha)|-p /);
   });

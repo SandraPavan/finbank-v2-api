@@ -17,6 +17,8 @@ export interface CustomerAccountView {
   readonly customerId: string;
   readonly accountId: string;
   readonly status: BankAccountStatus;
+  /** Movimentações suspensas por bloqueio de integridade (DEV-044); o detalhe fica na investigação da turma. */
+  readonly integrityHold: boolean;
   /** Saldo materializado, em reais com duas casas. */
   readonly balance: string;
   /** Do mais recente para o mais antigo. */

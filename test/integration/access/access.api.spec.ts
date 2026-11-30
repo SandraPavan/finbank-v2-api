@@ -117,7 +117,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
           return [{ path: `${base}/${path}`, policy }];
         }),
       );
-      expect(routes).toHaveLength(49);
+      expect(routes).toHaveLength(53);
       for (const { path, policy } of routes) {
         expect(policy, path).toBeDefined();
         expect(policy?.kind === 'PROFILE' && policy.workspace, path).toBe(path.includes(':workspaceId'));
@@ -332,6 +332,10 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
       'get /api/v1/facilitator/workspaces/{workspaceId}/onboarding-requests': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'post /api/v1/facilitator/workspaces/{workspaceId}/onboarding-requests/{requestId}/approve': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'post /api/v1/facilitator/workspaces/{workspaceId}/onboarding-requests/{requestId}/reject': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      'post /api/v1/facilitator/workspaces/{workspaceId}/reconciliations': { a: [403, 403], b: [403, 403], fa: [201, 404], fab: [201, 201] },
+      'get /api/v1/facilitator/workspaces/{workspaceId}/reconciliations': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      'get /api/v1/facilitator/workspaces/{workspaceId}/reconciliations/{runId}': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      'get /api/v1/facilitator/workspaces/{workspaceId}/integrity-holds': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
     };
     /** Conta do cliente preparada pelo dono, para as rotas de conta (clientes de teste nascem sem conta). */
     async function ensureAccount(target: Person): Promise<void> {
@@ -361,6 +365,20 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
       pending.set(key, row.id);
       return row.id;
     }
+    /** Uma execução de reconciliação por workspace, gravada pelo dono, para a rota de detalhe. */
+    const runs = new Map<string, string>();
+    async function runFor(workspaceId: string): Promise<string> {
+      const known = runs.get(workspaceId);
+      if (known !== undefined) {
+        return known;
+      }
+      const row = await h.db.client.reconciliationRun.create({
+        data: { workspaceId, purpose: 'CHECK', actorType: 'OPERATOR', consistent: true, accountCount: 0, operationCount: 0, divergences: [] },
+        select: { id: true },
+      });
+      runs.set(workspaceId, row.id);
+      return row.id;
+    }
     const scoped = Object.entries(OPENAPI_DOCUMENT.paths).flatMap(([path, item]) =>
       path.includes('{workspaceId}') ? Object.keys(item).map((m) => `${m} ${path}`) : [],
     );
@@ -376,6 +394,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
         const browser = await enter(people[actor]);
         for (const [i, target] of [a, b].entries()) {
           const requestId = path.includes('onboarding-requests') ? await pendingFor(route, target.workspaceId ?? '') : '';
+          const runId = path.includes('reconciliations') ? await runFor(target.workspaceId ?? '') : '';
           if (path.includes('/account')) {
             await ensureAccount(target);
           }
@@ -383,7 +402,8 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
             .replace('/api/v1', '')
             .replace('{workspaceId}', target.workspaceId ?? '')
             .replace('{customerId}', target.id)
-            .replace('{requestId}', requestId);
+            .replace('{requestId}', requestId)
+            .replace('{runId}', runId);
           const seen = method === 'patch' ? await browser.api('GET', url) : undefined;
           const base = typeof seen?.body['revision'] === 'number' ? seen.body['revision'] : 0;
           const change = path.includes('clock')
@@ -411,8 +431,10 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
             ? [target.id]
             : path.includes('onboarding-requests')
               ? [requestId]
-              : /flags|clock|enrollment|onboarding-policy/.test(path)
+              : /flags|clock|enrollment|onboarding-policy|reconciliations/.test(path)
                 ? [target.workspaceId ?? '-']
+                : path.endsWith('/integrity-holds')
+                ? []
                 : [target.workspaceId ?? '-', target.alias ?? '-'];
           for (const mark of marks) {
             expect(reply.text.includes(mark)).toBe(own);

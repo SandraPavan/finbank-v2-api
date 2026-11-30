@@ -18,6 +18,7 @@ export const PROBLEMS = {
   WORKSPACE_ARCHIVED: [409, 'Workspace arquivado não aceita a operação'],
   WORKSPACE_ALIAS_TAKEN: [409, 'Código de turma já em uso'],
   ACCOUNT_BLOCKED: [409, 'Conta bloqueada para movimentações'],
+  INTEGRITY_HOLD: [409, 'Movimentação suspensa por bloqueio de integridade'],
   IDEMPOTENCY_CONFLICT: [409, 'Chave de idempotência já usada com outro conteúdo'],
   ONBOARDING_DUPLICATE: [409, 'CPF ou e-mail já cadastrado neste workspace'],
   ONBOARDING_ALREADY_DECIDED: [409, 'A solicitação já foi decidida de outro modo'],

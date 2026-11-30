@@ -9,11 +9,13 @@ export interface AccountSnapshot {
   readonly ledgerCents: bigint;
 }
 
-/** Operação cujos lançamentos não são exatamente dois somando zero. */
+/** Operação cujos lançamentos não são exatamente dois somando zero, com as contas envolvidas (operação e lançamentos). */
 export interface UnbalancedOperationSnapshot {
   readonly operationId: string;
   readonly entryCount: number;
   readonly sumCents: bigint;
+  /** Ordenadas e sem repetição. */
+  readonly accountIds: readonly string[];
 }
 
 export interface WorkspaceSnapshot {
@@ -29,10 +31,16 @@ export type Divergence =
       readonly recordedCents: bigint;
       readonly ledgerCents: bigint;
     }
-  | { readonly type: 'UNBALANCED_OPERATION'; readonly operationId: string; readonly entryCount: number; readonly sumCents: bigint }
+  | {
+      readonly type: 'UNBALANCED_OPERATION';
+      readonly operationId: string;
+      readonly entryCount: number;
+      readonly sumCents: bigint;
+      readonly accountIds: readonly string[];
+    }
   | { readonly type: 'WORKSPACE_TOTAL_NONZERO'; readonly totalCents: bigint };
 
-/** Evidência da reconciliação. Somente relata: nenhuma correção é feita. */
+/** Relatório da reconciliação. Nenhuma correção é feita; os bloqueios derivam dele (integrity-hold.ts). */
 export interface ReconciliationReport {
   readonly workspaceId: string;
   readonly accountCount: number;
@@ -73,6 +81,7 @@ export function reconcile(workspaceId: string, snapshot: WorkspaceSnapshot): Rec
           operationId: operation.operationId,
           entryCount: operation.entryCount,
           sumCents: operation.sumCents,
+          accountIds: Object.freeze([...new Set(operation.accountIds)].sort()),
         }),
       );
     }

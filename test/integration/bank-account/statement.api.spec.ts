@@ -121,7 +121,7 @@ describe('saldo e extrato (PactumJS, PostgreSQL real)', () => {
     it('conta nova: saldo "0.00", BRL, extrato vazio', async () => {
       const reply = await me.api('GET', '/accounts/me');
       expect(reply.status).toBe(200);
-      expect(reply.body).toEqual({ accountId: account, status: 'ACTIVE', balance: '0.00', currency: 'BRL' });
+      expect(reply.body).toEqual({ accountId: account, status: 'ACTIVE', integrityHold: false, balance: '0.00', currency: 'BRL' });
       expect((await me.api('GET', '/accounts/me/statement')).body).toEqual({ accountId: account, items: [], nextCursor: null });
     });
 

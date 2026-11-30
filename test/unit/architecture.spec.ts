@@ -94,11 +94,27 @@ describe('arquitetura da reconciliação', () => {
     }
   });
 
-  it('a leitura é somente leitura e não declara controller', () => {
+  it('a leitura é somente leitura', () => {
     const adapter = module.find((f) => f.path === 'reconciliation/adapters/prisma-reconciliation.reader.ts');
     expect(adapter?.text).toMatch(/SET TRANSACTION READ ONLY/);
     expect(adapter?.text).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE)\b/);
-    expect(module.some((f) => /@Controller\(|controllers\s*:/.test(f.text))).toBe(false);
+  });
+
+  it('o bloqueio de integridade grava só evidência, bloqueio e auditoria; nunca saldo, lançamento ou operação', () => {
+    const writes = module.filter((f) => /\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\b/.test(f.text));
+    expect(writes.map((f) => f.path)).toEqual(['reconciliation/adapters/prisma-integrity.store.ts']);
+    const store = writes[0]?.text ?? '';
+    const targets = [...store.matchAll(/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE)\s+"(\w+)"/g)].map((m) => m[1]);
+    expect([...new Set(targets)].sort()).toEqual(['integrity_hold', 'reconciliation_run']);
+    expect(store).not.toMatch(/DELETE|TRUNCATE/);
+  });
+
+  it('só a pasta http declara controller, e nenhuma rota libera bloqueio', () => {
+    const controllers = module.filter((f) => /@Controller\(/.test(f.text));
+    expect(controllers.map((f) => f.path)).toEqual(['reconciliation/http/integrity.controller.ts']);
+    const routes = controllers[0]?.text ?? '';
+    expect(routes).not.toMatch(/release|liberar|unblock|@(Put|Patch|Delete)\(/i);
+    expect(routes).not.toMatch(/prisma|generated|persistence|adapters/);
   });
 });
 
@@ -196,7 +212,7 @@ describe('arquitetura da autorização', () => {
     }
   });
 
-  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves e dos pagamentos PIX', () => {
+  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves, dos pagamentos PIX e da reconciliação', () => {
     const users = files.filter((f) => !f.path.startsWith('access/') && imports(f.text).some((s) => /\/access\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'administration/http/facilitator-customers.controller.ts',
@@ -210,6 +226,7 @@ describe('arquitetura da autorização', () => {
       'pix-key/http/facilitator-pix-key.controller.ts',
       'pix-key/http/pix-key.controller.ts',
       'pix-payment/http/pix-payment.controller.ts',
+      'reconciliation/http/integrity.controller.ts',
       'simulation-clock/http/simulation-clock.controller.ts',
       'workspace-preparation/http/workspace-preparation.controller.ts',
     ]);
@@ -246,9 +263,9 @@ describe('arquitetura da administração', () => {
 
   it('as operações do operador só são usadas pela linha de comando', () => {
     const users = files.filter((f) => imports(f.text).some((s) => /operator\.service|prisma-operator\.store|\/cli\//.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['admin.ts', 'administration/cli/run-command.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual(['admin.ts', 'administration/cli/run-command.ts', 'reconciliation/cli/run-integrity-command.ts']);
     expect(files.filter((f) => imports(f.text).some((s) => /\/admin\.js$/.test(s)))).toEqual([]);
-    const cli = files.filter((f) => f.path === 'admin.ts' || f.path.startsWith('administration/cli/'));
+    const cli = files.filter((f) => f.path === 'admin.ts' || f.path.startsWith('administration/cli/') || f.path.startsWith('reconciliation/cli/'));
     for (const file of cli) {
       expect(file.text, file.path).not.toMatch(/@nestjs|NestFactory|listen\(|node:http/);
     }

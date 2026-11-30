@@ -13,6 +13,7 @@
 // DEV-029: política de aprovação em revisões, credencial de consulta e decisão do facilitador.
 // DEV-030: histórico de bloqueio e desbloqueio de conta.
 // DEV-031: registro do crédito educacional por HTTP.
+// DEV-044: evidência de reconciliação e bloqueio de integridade.
 // Restrições que o Prisma não expressa (CHECKs, índice parcial, imutabilidade e
 // equilíbrio) estão na migração SQL correspondente.
 
@@ -123,6 +124,7 @@ enum PixPaymentRejection {
   RECIPIENT_UNAVAILABLE
   PAYER_ACCOUNT_BLOCKED
   INSUFFICIENT_FUNDS
+  INTEGRITY_HOLD
 
   @@map("pix_payment_rejection")
 }
@@ -183,6 +185,7 @@ model Workspace {
   onboarding       OnboardingRequest[]
   onboardingPolicy OnboardingPolicyRevision[]
   preparation      WorkspacePreparation?
+  reconciliations  ReconciliationRun[]
 
   @@map("workspace")
 }
@@ -203,6 +206,7 @@ model Account {
   customerLinks      CustomerAccount[]
   statusChanges      AccountStatusChange[]
   educationalCredits EducationalCredit[]
+  integrityHolds     IntegrityHold[]
 
   @@unique([workspaceId, id])
   @@map("account")
@@ -283,6 +287,7 @@ model UserIdentity {
   onboardingPolicies   OnboardingPolicyRevision[]
   accountStatusChanges AccountStatusChange[]
   educationalCredits   EducationalCredit[]
+  reconciliations      ReconciliationRun[]
 
   @@unique([id, profile])
   @@unique([id, workspaceId])
@@ -620,4 +625,68 @@ model PixPayment {
   @@index([payerIdentityId, createdAt])
   @@index([workspaceId, payerIdentityId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("pix_payment")
+}
+
+enum ReconciliationPurpose {
+  CHECK
+  RELEASE
+
+  @@map("reconciliation_purpose")
+}
+
+enum IntegrityHoldScope {
+  ACCOUNT
+  WORKSPACE
+
+  @@map("integrity_hold_scope")
+}
+
+enum IntegrityDivergence {
+  BALANCE_MISMATCH
+  UNBALANCED_OPERATION
+  WORKSPACE_TOTAL_NONZERO
+
+  @@map("integrity_divergence")
+}
+
+/// Evidência de cada reconciliação (DEV-044). Só de inserção; divergências em JSON com centavos em texto.
+model ReconciliationRun {
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String                @map("workspace_id") @db.Uuid
+  purpose         ReconciliationPurpose
+  actorType       AuditActorType        @map("actor_type")
+  actorIdentityId String?               @map("actor_identity_id") @db.Uuid
+  consistent      Boolean
+  accountCount    Int                   @map("account_count")
+  operationCount  Int                   @map("operation_count")
+  divergences     Json
+  createdAt       DateTime              @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor           UserIdentity?         @relation(fields: [actorIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdHolds    IntegrityHold[]       @relation("HoldOrigin")
+  releasedHolds   IntegrityHold[]       @relation("HoldRelease")
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("reconciliation_run")
+}
+
+/// Bloqueio de integridade (DEV-044), separado do bloqueio do facilitador. Único ativo por escopo (índices parciais na migração).
+model IntegrityHold {
+  id                   String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId          String              @map("workspace_id") @db.Uuid
+  scope                IntegrityHoldScope
+  accountId            String?             @map("account_id") @db.Uuid
+  reason               IntegrityDivergence
+  originRunId          String              @map("origin_run_id") @db.Uuid
+  createdAt            DateTime            @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  releasedAt           DateTime?           @map("released_at") @db.Timestamptz(3)
+  releaseRunId         String?             @map("release_run_id") @db.Uuid
+  releaseJustification String?             @map("release_justification") @db.VarChar(400)
+  account              Account?            @relation(fields: [workspaceId, accountId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
+  originRun            ReconciliationRun   @relation("HoldOrigin", fields: [workspaceId, originRunId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
+  releaseRun           ReconciliationRun?  @relation("HoldRelease", fields: [workspaceId, releaseRunId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("integrity_hold")
 }

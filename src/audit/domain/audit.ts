@@ -33,10 +33,13 @@ export type AuditOperation =
   | 'EDUCATIONAL_CREDIT'
   | 'PIX_KEY_CREATE'
   | 'PIX_KEY_DELETE'
-  | 'PIX_PAYMENT_CONFIRM';
+  | 'PIX_PAYMENT_CONFIRM'
+  | 'RECONCILIATION_RUN'
+  | 'INTEGRITY_HOLD_CREATE'
+  | 'INTEGRITY_HOLD_RELEASE';
 
 /** Em vínculos, o recurso é a identidade do facilitador; o workspace completa o par. */
-export type AuditResource = 'WORKSPACE' | 'IDENTITY' | 'MEMBERSHIP' | 'EDUCATIONAL_CONFIG_REVISION' | 'SIMULATION_CLOCK_REVISION' | 'ENROLLMENT_CODE_REVISION' | 'ONBOARDING_REQUEST' | 'ONBOARDING_POLICY_REVISION' | 'ACCOUNT' | 'EDUCATIONAL_CREDIT' | 'PIX_KEY' | 'PIX_PAYMENT';
+export type AuditResource = 'WORKSPACE' | 'IDENTITY' | 'MEMBERSHIP' | 'EDUCATIONAL_CONFIG_REVISION' | 'SIMULATION_CLOCK_REVISION' | 'ENROLLMENT_CODE_REVISION' | 'ONBOARDING_REQUEST' | 'ONBOARDING_POLICY_REVISION' | 'ACCOUNT' | 'EDUCATIONAL_CREDIT' | 'PIX_KEY' | 'PIX_PAYMENT' | 'RECONCILIATION_RUN' | 'INTEGRITY_HOLD';
 
 /** Registro de uma operação. Só códigos e identificadores: nunca senha, e-mail ou segredo. */
 export interface AuditEntry {

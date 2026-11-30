@@ -45,6 +45,8 @@ describe('migrações Prisma em banco descartável', () => {
         'enum EducationalMode',
         'enum EducationalPreset',
         'enum IdentityStatus',
+        'enum IntegrityDivergence',
+        'enum IntegrityHoldScope',
         'enum MembershipRole',
         'enum MembershipStatus',
         'enum OnboardingApprovalMode',
@@ -55,6 +57,7 @@ describe('migrações Prisma em banco descartável', () => {
         'enum PixKeyType',
         'enum PixPaymentRejection',
         'enum PixPaymentStatus',
+        'enum ReconciliationPurpose',
         'enum SessionScope',
         'enum WorkspaceModality',
         'enum WorkspaceStatus',
@@ -65,6 +68,7 @@ describe('migrações Prisma em banco descartável', () => {
         'model CustomerAccount',
         'model EducationalConfigRevision',
         'model EducationalCredit',
+        'model IntegrityHold',
         'model LedgerEntry',
         'model OnboardingPolicyRevision',
         'model OnboardingRequest',
@@ -72,6 +76,7 @@ describe('migrações Prisma em banco descartável', () => {
         'model PaymentOperation',
         'model PixKey',
         'model PixPayment',
+        'model ReconciliationRun',
         'model SimulationClockRevision',
         'model TemporaryCredential',
         'model UserIdentity',
@@ -113,6 +118,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261210000000_pix_key', finished: true },
       { migration_name: '20261211000000_pix_payment', finished: true },
       { migration_name: '20261212000000_pix_payment_history_index', finished: true },
+      { migration_name: '20261213000000_integrity_hold', finished: true },
     ]);
   });
 
@@ -121,7 +127,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(24);
+    expect(rows[0]?.total).toBe(25);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -149,6 +155,7 @@ describe('migrações Prisma em banco descartável', () => {
       'customer_account',
       'educational_config_revision',
       'educational_credit',
+      'integrity_hold',
       'ledger_entry',
       'onboarding_policy_revision',
       'onboarding_request',
@@ -156,6 +163,7 @@ describe('migrações Prisma em banco descartável', () => {
       'payment_operation',
       'pix_key',
       'pix_payment',
+      'reconciliation_run',
       'simulation_clock_revision',
       'temporary_credential',
       'user_identity',
@@ -186,6 +194,7 @@ describe('migrações Prisma em banco descartável', () => {
       'educational_config_revision_shape',
       'educational_config_revision_values',
       'educational_credit_shape',
+      'integrity_hold_shape',
       'ledger_entry_amount_nonzero',
       'onboarding_policy_revision_number',
       'onboarding_request_cpf_format',
@@ -205,6 +214,7 @@ describe('migrações Prisma em banco descartável', () => {
       'payment_operation_reversal_link',
       'pix_key_shape',
       'pix_payment_shape',
+      'reconciliation_run_shape',
       'simulation_clock_revision_date_range',
       'simulation_clock_revision_number',
       'temporary_credential_expiry',
@@ -238,6 +248,8 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'educational_credit_immutable', deferred: false },
       { tgname: 'educational_credit_matches_operation', deferred: false },
       { tgname: 'educational_credit_no_truncate', deferred: false },
+      { tgname: 'integrity_hold_no_truncate', deferred: false },
+      { tgname: 'integrity_hold_release_only', deferred: false },
       { tgname: 'ledger_entry_active_states', deferred: false },
       { tgname: 'ledger_entry_balanced', deferred: true },
       { tgname: 'ledger_entry_immutable', deferred: false },
@@ -259,6 +271,8 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'pix_payment_immutable', deferred: false },
       { tgname: 'pix_payment_matches_operation', deferred: false },
       { tgname: 'pix_payment_no_truncate', deferred: false },
+      { tgname: 'reconciliation_run_immutable', deferred: false },
+      { tgname: 'reconciliation_run_no_truncate', deferred: false },
       { tgname: 'simulation_clock_revision_immutable', deferred: false },
       { tgname: 'simulation_clock_revision_no_truncate', deferred: false },
       { tgname: 'temporary_credential_facilitator', deferred: false },
@@ -282,6 +296,11 @@ describe('migrações Prisma em banco descartável', () => {
     const partial = await db.client.$queryRaw<{ indexdef: string }[]>`
       SELECT indexdef FROM pg_indexes WHERE indexname = 'account_one_contra_per_workspace'`;
     expect(partial[0]?.indexdef).toMatch(/UNIQUE INDEX .*\(workspace_id\) WHERE \(kind = 'CONTRA'/);
+
+    const holds = await db.client.$queryRaw<{ indexdef: string }[]>`
+      SELECT indexdef FROM pg_indexes WHERE indexname IN ('integrity_hold_one_active_account', 'integrity_hold_one_active_workspace') ORDER BY indexname`;
+    expect(holds[0]?.indexdef).toMatch(/UNIQUE INDEX .*\(workspace_id, account_id\) WHERE \(\(scope = 'ACCOUNT'.*released_at IS NULL/);
+    expect(holds[1]?.indexdef).toMatch(/UNIQUE INDEX .*\(workspace_id\) WHERE \(\(scope = 'WORKSPACE'.*released_at IS NULL/);
 
     const emails = await db.client.$queryRaw<{ indexdef: string }[]>`
       SELECT indexdef FROM pg_indexes

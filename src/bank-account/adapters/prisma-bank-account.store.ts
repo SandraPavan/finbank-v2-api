@@ -38,6 +38,7 @@ export class PrismaBankAccountStore implements BankAccountStore {
         customerId,
         accountId: account.accountId,
         status: account.status,
+        integrityHold: account.integrityHold,
         balance: account.balance,
         history: history.map((h) => ({
           fromStatus: h.fromStatus as BankAccountStatus,

@@ -72,6 +72,10 @@ function rejectionOf(error: unknown): RejectionReason | null {
   if (error.code === 'INSUFFICIENT_FUNDS') {
     return 'INSUFFICIENT_FUNDS';
   }
+  // Bloqueio de integridade em qualquer lado (ou da turma): motivo próprio, sem revelar a divergência.
+  if (error.code === 'INTEGRITY_HOLD') {
+    return 'INTEGRITY_HOLD';
+  }
   if (error.code === 'ACCOUNT_BLOCKED') {
     return error.field === 'debit' ? 'PAYER_ACCOUNT_BLOCKED' : 'RECIPIENT_UNAVAILABLE';
   }

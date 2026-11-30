@@ -20,6 +20,7 @@ export function creditOperationKey(actorId: string, idempotencyKey: string): str
 /** Recusas do núcleo que viram resultado; as demais seguem como falha. */
 const PAYMENT_OUTCOMES: Partial<Record<string, CreditResult['kind']>> = {
   ACCOUNT_BLOCKED: 'BLOCKED',
+  INTEGRITY_HOLD: 'INTEGRITY_HOLD',
   CREDIT_LIMIT_EXCEEDED: 'LIMIT',
   IDEMPOTENCY_CONFLICT: 'CONFLICT',
   WORKSPACE_ARCHIVED: 'ARCHIVED',

@@ -7,6 +7,8 @@ import { BankAccountError, formatBalance, parseCustomerId } from './bank-account
 export interface OwnAccountView {
   readonly accountId: string;
   readonly status: BankAccountStatus;
+  /** Movimentações suspensas por bloqueio de integridade (DEV-044); independente de `status`, sem detalhe da divergência. */
+  readonly integrityHold: boolean;
   /** Saldo materializado, em reais com duas casas. */
   readonly balance: string;
   readonly currency: 'BRL';
@@ -23,7 +25,7 @@ export interface StatementPage {
 /** Porta de leitura: somente consulta, sempre restrita ao workspace e à conta informados. */
 export interface AccountStatementReader {
   /** Conta comum do cliente no workspace; null se ele não tem conta neste workspace. */
-  account(workspaceId: string, customerId: string): Promise<{ accountId: string; status: BankAccountStatus; balance: bigint } | null>;
+  account(workspaceId: string, customerId: string): Promise<{ accountId: string; status: BankAccountStatus; integrityHold: boolean; balance: bigint } | null>;
   /** Até `limit` lançamentos da conta, do mais recente ao mais antigo, depois da posição informada. */
   entries(workspaceId: string, accountId: string, limit: number, after: StatementPosition | null, period: CalendarPeriod): Promise<readonly LedgerLine[]>;
 }
@@ -34,7 +36,13 @@ export class AccountStatementService {
   /** Conta do próprio cliente: o identificador é o da identidade confirmada pela guarda, nunca um recebido. */
   async ownAccount(access: WorkspaceAccess): Promise<OwnAccountView> {
     const found = await this.find(access.workspaceId, access.identityId);
-    return Object.freeze({ accountId: found.accountId, status: found.status, balance: formatBalance(found.balance), currency: 'BRL' });
+    return Object.freeze({
+      accountId: found.accountId,
+      status: found.status,
+      integrityHold: found.integrityHold,
+      balance: formatBalance(found.balance),
+      currency: 'BRL',
+    });
   }
 
   ownStatement(access: WorkspaceAccess, query: Readonly<Record<string, unknown>>): Promise<StatementPage> {

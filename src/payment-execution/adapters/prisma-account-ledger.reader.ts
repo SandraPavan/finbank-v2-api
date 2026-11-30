@@ -11,6 +11,8 @@ export interface CustomerAccountBalance {
   readonly accountId: string;
   readonly status: AccountStatus;
   readonly balance: bigint;
+  /** Bloqueio de integridade ativo na conta ou na turma (DEV-044), sem o detalhe da divergência. */
+  readonly integrityHold: boolean;
 }
 
 /** Lançamento da conta com a operação que o originou. Valor com sinal: positivo entra, negativo sai. */
@@ -32,8 +34,11 @@ export interface LedgerPosition {
 
 /** Conta do cliente no workspace; null se o cliente não tem conta nele. */
 export async function readCustomerAccount(client: Reader, workspaceId: string, customerId: string): Promise<CustomerAccountBalance | null> {
-  const [row] = await client.$queryRaw<{ accountId: string; status: AccountStatus; balance: bigint }[]>`
-    SELECT a."id"::text AS "accountId", a."status"::text AS "status", a."balance_cents" AS "balance"
+  const [row] = await client.$queryRaw<{ accountId: string; status: AccountStatus; balance: bigint; integrityHold: boolean }[]>`
+    SELECT a."id"::text AS "accountId", a."status"::text AS "status", a."balance_cents" AS "balance",
+           EXISTS (SELECT 1 FROM "integrity_hold" h
+                    WHERE h."workspace_id" = a."workspace_id" AND h."released_at" IS NULL
+                      AND (h."scope" = 'WORKSPACE' OR h."account_id" = a."id")) AS "integrityHold"
       FROM "customer_account" ca
       JOIN "account" a ON a."workspace_id" = ca."workspace_id" AND a."id" = ca."account_id"
      WHERE ca."identity_id" = ${customerId}::uuid AND ca."workspace_id" = ${workspaceId}::uuid AND a."kind" = 'STANDARD'`;

@@ -7,6 +7,7 @@ export const PAYMENT_EXECUTION_ERROR_CODES = [
   'SAME_ACCOUNT',
   'ACCOUNT_NOT_FOUND',
   'ACCOUNT_BLOCKED',
+  'INTEGRITY_HOLD',
   'ACCOUNT_NOT_ELIGIBLE',
   'WORKSPACE_ARCHIVED',
   'CONTRA_ACCOUNT_MISSING',
@@ -30,6 +31,7 @@ const MESSAGES: Record<PaymentExecutionErrorCode, string> = {
   ACCOUNT_NOT_FOUND: 'Conta não encontrada no workspace',
   WORKSPACE_NOT_FOUND: 'Workspace não encontrado',
   ACCOUNT_BLOCKED: 'Conta bloqueada para movimentações',
+  INTEGRITY_HOLD: 'Movimentação suspensa por bloqueio de integridade',
   ACCOUNT_NOT_ELIGIBLE: 'Conta não pode receber esta operação',
   WORKSPACE_ARCHIVED: 'Workspace arquivado não aceita movimentações',
   CONTRA_ACCOUNT_MISSING: 'O workspace não possui conta de contrapartida',
@@ -46,7 +48,10 @@ const MESSAGES: Record<PaymentExecutionErrorCode, string> = {
 const SAFE_TECHNICAL_CODE = /^[A-Za-z0-9_]{2,40}$/;
 
 export interface PaymentExecutionErrorDetails {
-  /** Campo rejeitado (INVALID_INPUT) ou lado bloqueado (`debit`/`credit`, ACCOUNT_BLOCKED) e a regra violada; nunca o valor. */
+  /**
+   * Campo rejeitado (INVALID_INPUT), lado bloqueado (`debit`/`credit`, ACCOUNT_BLOCKED) ou alcance do bloqueio de integridade
+   * (`workspace`/`debit`/`credit`, INTEGRITY_HOLD) e a regra violada; nunca o valor.
+   */
   readonly field?: string;
   readonly expectation?: string;
   /** Código técnico em allowlist (ex.: SQLSTATE), sem mensagem do driver. */

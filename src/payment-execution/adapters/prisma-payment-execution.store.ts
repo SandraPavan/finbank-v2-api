@@ -4,6 +4,7 @@ import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import type {
   AccountStatus,
   AccountView,
+  IntegrityHolds,
   LockedAccount,
   PaymentExecutionStore,
   PaymentExecutionTransaction,
@@ -130,6 +131,17 @@ class PrismaPaymentExecutionTransaction implements PaymentExecutionTransaction {
        ORDER BY "id"
          FOR NO KEY UPDATE`;
     return rows.map((row) => ({ id: row.id, kind: row.kind, status: row.status, balanceCents: row.balance_cents }));
+  }
+
+  async findIntegrityHolds(workspaceId: string, accountIds: readonly string[]): Promise<IntegrityHolds> {
+    const rows = await this.tx.$queryRaw<{ scope: string; accountId: string | null }[]>`
+      SELECT "scope"::text AS "scope", "account_id"::text AS "accountId" FROM "integrity_hold"
+       WHERE "workspace_id" = ${workspaceId}::uuid AND "released_at" IS NULL
+         AND ("scope" = 'WORKSPACE' OR "account_id" = ANY(${[...accountIds]}::uuid[]))`;
+    return {
+      workspace: rows.some((row) => row.scope === 'WORKSPACE'),
+      accountIds: rows.flatMap((row) => (row.scope === 'ACCOUNT' && row.accountId !== null ? [row.accountId] : [])),
+    };
   }
 
   async insertEntries(workspaceId: string, operationId: string, entries: readonly LedgerEntryDraft[]): Promise<void> {

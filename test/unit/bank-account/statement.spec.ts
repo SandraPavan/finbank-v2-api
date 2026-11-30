@@ -112,7 +112,7 @@ describe('item do extrato', () => {
 describe('AccountStatementService', () => {
   const setup = (lines: LedgerLine[] = []) => {
     const reader = {
-      account: vi.fn<AccountStatementReader['account']>().mockResolvedValue({ accountId: ACCOUNT, status: 'ACTIVE', balance: 15_000n }),
+      account: vi.fn<AccountStatementReader['account']>().mockResolvedValue({ accountId: ACCOUNT, status: 'ACTIVE', integrityHold: false, balance: 15_000n }),
       entries: vi.fn<AccountStatementReader['entries']>().mockResolvedValue(lines),
     };
     return { reader, service: new AccountStatementService(reader) };
@@ -120,13 +120,13 @@ describe('AccountStatementService', () => {
 
   it('conta própria: pela identidade confirmada, saldo em texto e BRL', async () => {
     const { reader, service } = setup();
-    await expect(service.ownAccount(own)).resolves.toEqual({ accountId: ACCOUNT, status: 'ACTIVE', balance: '150.00', currency: 'BRL' });
+    await expect(service.ownAccount(own)).resolves.toEqual({ accountId: ACCOUNT, status: 'ACTIVE', integrityHold: false, balance: '150.00', currency: 'BRL' });
     expect(reader.account).toHaveBeenCalledWith(WS, CUSTOMER);
   });
 
   it('saldo negativo de conta comum é dado inconsistente', async () => {
     const { reader, service } = setup();
-    reader.account.mockResolvedValue({ accountId: ACCOUNT, status: 'ACTIVE', balance: -1n });
+    reader.account.mockResolvedValue({ accountId: ACCOUNT, status: 'ACTIVE', integrityHold: false, balance: -1n });
     await expect(service.ownAccount(own)).rejects.toBeInstanceOf(StatementDataError);
   });
 
@@ -168,13 +168,13 @@ describe('AccountStatementService', () => {
 });
 
 describe('consulta da conta pelo facilitador', () => {
-  it('inclui o saldo materializado em texto', async () => {
+  it('inclui o saldo materializado em texto e o bloqueio de integridade, independente do estado', async () => {
     const store = {
-      view: vi.fn<BankAccountStore['view']>().mockResolvedValue({ customerId: CUSTOMER, accountId: ACCOUNT, status: 'BLOCKED', balance: 1n, history: [] }),
+      view: vi.fn<BankAccountStore['view']>().mockResolvedValue({ customerId: CUSTOMER, accountId: ACCOUNT, status: 'BLOCKED', integrityHold: true, balance: 1n, history: [] }),
       change: vi.fn<BankAccountStore['change']>(),
     };
     await expect(new BankAccountService(store).view(desk, CUSTOMER)).resolves.toEqual({
-      workspaceId: WS, customerId: CUSTOMER, accountId: ACCOUNT, status: 'BLOCKED', balance: '0.01', history: [],
+      workspaceId: WS, customerId: CUSTOMER, accountId: ACCOUNT, status: 'BLOCKED', integrityHold: true, balance: '0.01', history: [],
     });
   });
 });

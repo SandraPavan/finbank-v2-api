@@ -10,7 +10,7 @@ import type { CalendarPeriod, LedgerLine, StatementPosition } from '../domain/st
 export class PrismaAccountStatementReader implements AccountStatementReader {
   constructor(private readonly client: PrismaClient) {}
 
-  account(workspaceId: string, customerId: string): Promise<{ accountId: string; status: BankAccountStatus; balance: bigint } | null> {
+  account(workspaceId: string, customerId: string): Promise<{ accountId: string; status: BankAccountStatus; integrityHold: boolean; balance: bigint } | null> {
     return this.guard(async () => {
       const found = await readCustomerAccount(this.client, workspaceId, customerId);
       if (found !== null && found.status !== 'ACTIVE' && found.status !== 'BLOCKED') {

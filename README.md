@@ -117,7 +117,7 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
   - banco parado.
 
   Em todos os cenários verifica que o payload não traz dados sensíveis e que o liveness continua 200.
-- `test/integration/payment-execution/`: atomicidade (com falha real injetada no PostgreSQL), idempotência sequencial e paralela, concorrência (débitos disputando saldo e transferências cruzadas), isolamento entre dois workspaces, imutabilidade e equilíbrio do ledger, estorno (sequencial, paralelo e concorrente com transferências) e restrições do estorno e da conta por SQL direto. `test/integration/reconciliation.spec.ts` cobre a reconciliação, inclusive operações desequilibradas gravadas com as restrições desligadas só no teste, e `test/integration/migration-upgrade.spec.ts` aplica a migração do estorno sobre um banco separado que já tem dados no formato anterior. Cada teste cria seu próprio workspace, porque operações e lançamentos não podem ser apagados.
+- `test/integration/payment-execution/`: atomicidade (com falha real injetada no PostgreSQL), idempotência sequencial e paralela, concorrência (débitos disputando saldo e transferências cruzadas), isolamento entre dois workspaces, imutabilidade e equilíbrio do ledger, estorno (sequencial, paralelo e concorrente com transferências) e restrições do estorno e da conta por SQL direto. `test/integration/reconciliation.spec.ts` cobre a reconciliação, inclusive operações desequilibradas gravadas com as restrições desligadas só no teste, e `test/integration/migration-upgrade.spec.ts` aplica a migração do estorno sobre um banco separado que já tem dados no formato anterior. Cada teste cria seu próprio workspace, porque operações e lançamentos não podem ser apagados. `test/integration/reconciliation/` cobre o bloqueio por divergência (DEV-044): alcance de cada divergência, recusa em cada movimentação, idempotência e concorrência dos bloqueios, liberação, imutabilidade e privilégios (serviços), as rotas do facilitador (PactumJS) e a linha de comando (processo real). As divergências são criadas pelo dono do banco, só no teste, dentro de uma transação.
 
 ## Contrato com a interface web (Pact, DEV-021)
 
@@ -207,7 +207,7 @@ npm run build
 DATABASE_URL=<url do dono> npm run admin -- bootstrap --alias minha-turma --email facilitador@example.test
 ```
 
-Comandos: `bootstrap`, `workspace create --alias <alias> --modality SHARED|ISOLATED`, `facilitator create|disable|enable|reset`, `membership grant|revoke` e `customer create`. Sem argumentos, mostra o uso.
+Comandos: `bootstrap`, `workspace create --alias <alias> --modality SHARED|ISOLATED`, `facilitator create|disable|enable|reset`, `membership grant|revoke`, `customer create` e, desde a DEV-044, `reconcile`, `integrity list` e `integrity release` (ver [Bloqueio por divergência](#bloqueio-por-divergência-dev-044)). Sem argumentos, mostra o uso.
 
 - **Modalidade (DEV-026):** `bootstrap` cria o workspace `ISOLATED` (estudo individual); `workspace create` exige `--modality`. `SHARED` (turma) exige código de inscrição no onboarding. A modalidade é fixa na criação, também no banco (trigger), e é distinta de `FINBANK_ENVIRONMENT`.
 
@@ -342,7 +342,7 @@ Os testes ficam em `test/unit/education/`, com catálogo e operações fictício
 - **Valor:** reais com exatamente duas casas, convertidos a centavos sem arredondar; formato inválido 400. **Limites (L6):** `EDUCATIONAL_CREDIT_MAX_PER_OPERATION` (padrão R$ 1.000,00) e `EDUCATIONAL_CREDIT_MAX_PER_ACCOUNT` (padrão R$ 10.000,00 acumulados por conta), 422 `CREDIT_LIMIT_EXCEEDED`. O acumulado é conferido no PaymentExecution, sob a trava da conta: créditos simultâneos não passam do teto.
 - **Uma transação:** vínculo e workspace reconferidos; conta pelo vínculo cliente–conta; contrapartida criada se faltar (`ensureContraAccount`); crédito por `creditWithin`, a mesma lógica do `PaymentExecutionService.credit` na transação de quem chama; registro em `educational_credit` (só inserção, sempre igual à operação do núcleo, por trigger); auditoria `EDUCATIONAL_CREDIT`, sem justificativa.
 - **Idempotência:** chave do núcleo = SHA-256 de `educational-credit|ator|chave`. A mesma chave e o mesmo conteúdo (cliente, valor e justificativa) devolvem o crédito original, mesmo depois de bloqueio ou de um limite menor; conteúdo diferente 409 `IDEMPOTENCY_CONFLICT`. A mesma chave de outro facilitador é outra intenção.
-- Conta bloqueada 409 `ACCOUNT_BLOCKED`; cliente alheio, inexistente, malformado ou sem conta 404; arquivado 409. Crédito não é estornável no MVP.
+- Conta bloqueada 409 `ACCOUNT_BLOCKED`; bloqueio de integridade na conta ou na turma 409 `INTEGRITY_HOLD` (DEV-044); cliente alheio, inexistente, malformado ou sem conta 404; arquivado 409. Crédito não é estornável no MVP.
 - **Migração `20261207000000_educational_credit`:** aditiva.
 
 ## Saldo e extrato (DEV-032)
@@ -351,9 +351,9 @@ Somente leitura: o saldo é o materializado e o extrato são os lançamentos do 
 
 | Rota | Quem | Resposta |
 |---|---|---|
-| `GET /api/v1/accounts/me` | Cliente (a própria conta) | `{ accountId, status, balance, currency: "BRL" }` |
+| `GET /api/v1/accounts/me` | Cliente (a própria conta) | `{ accountId, status, integrityHold, balance, currency: "BRL" }` |
 | `GET /api/v1/accounts/me/statement?limit=20&cursor=` | Cliente | `{ accountId, items, nextCursor }` |
-| `GET /api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/account` | Facilitador vinculado | Estado, histórico e `balance` |
+| `GET /api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/account` | Facilitador vinculado | Estado, `integrityHold`, histórico e `balance` |
 | `GET .../customers/{customerId}/account/statement?limit=20&cursor=` | Facilitador vinculado | O mesmo extrato do cliente |
 
 - **Item:** `entryId`, `operationId`, `type` (`EDUCATIONAL_CREDIT`, `TRANSFER`, `REVERSAL`), `modality` (ou `null`), `direction` (`CREDIT`/`DEBIT`), `amount` (texto decimal, sempre positivo), `status: "COMPLETED"`, `reversesOperationId` (ou `null`) e `occurredAt` (instante real do lançamento). A contrapartida e as contas de terceiros nunca aparecem.
@@ -438,7 +438,8 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
     - `SELF_TRANSFER`;
     - `RECIPIENT_UNAVAILABLE`: destino bloqueado ou desativado;
     - `PAYER_ACCOUNT_BLOCKED`;
-    - `INSUFFICIENT_FUNDS`.
+    - `INSUFFICIENT_FUNDS`;
+    - `INTEGRITY_HOLD`: bloqueio de integridade na conta do pagador, na do destino ou na turma (DEV-044), sem revelar a divergência.
   - **Problem Details:** só para o que não grava intenção: formato, conflito de idempotência, turma arquivada, pagador sem conta e sessão.
 - **Idempotência:**
   - **Escopo:** workspace, pagador e `Idempotency-Key`.
@@ -481,7 +482,50 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
 - **Registro:** `ON CONFLICT DO NOTHING` sem alvo cobre a chave e o vínculo único; sem linha inserida, o adaptador procura pela chave (repetição ou conflito) e depois pela operação de origem (já estornada).
 - **No banco:** `CHECK` liga o tipo ao vínculo; chave estrangeira composta `(workspace_id, reverses_operation_id)`; índice único do vínculo; trigger confere que o estorno espelha uma `TRANSFER` do mesmo workspace (`23514`); trigger rejeita alterar `id`, `workspace_id` ou `kind` de uma conta (`23001`).
 - **Reconciliação:** `src/reconciliation/` (`ReconciliationService.reconcile(workspaceId)`) compara, por workspace, o saldo gravado com a soma do ledger, o equilíbrio de cada operação e o total do workspace, e devolve um relatório com as divergências (`BALANCE_MISMATCH`, `UNBALANCED_OPERATION`, `WORKSPACE_TOTAL_NONZERO`). Lê em uma transação `REPEATABLE READ` somente leitura, sem travar as execuções; não corrige nada e não depende do PaymentExecution. Workspace inexistente devolve `WORKSPACE_NOT_FOUND`.
-- O saldo materializado ainda pode ser alterado por SQL com privilégio de escrita; a reconciliação detecta a divergência, mas não a impede.
+- O saldo materializado ainda pode ser alterado por SQL com privilégio de escrita; a reconciliação detecta a divergência, mas não a impede. Desde a DEV-044, a divergência encontrada bloqueia as movimentações afetadas (abaixo).
+
+## Bloqueio por divergência (DEV-044)
+
+A reconciliação passa a bloquear o que encontra divergente. Nenhum saldo ou lançamento é corrigido: o reparo é futuro.
+
+- **Disparo:** o facilitador vinculado, por HTTP, ou o operador, pela linha de comando. A rotina periódica não existe ainda.
+- **Evidência (`reconciliation_run`):** cada execução grava quem disparou (operador, ou facilitador pela identidade), o propósito (`CHECK` ou `RELEASE`), as contagens e as divergências (JSON, centavos em texto). Só de inserção, também para o dono (trigger).
+- **Alcance (D18), em `integrity_hold`:**
+  - `BALANCE_MISMATCH` bloqueia aquela conta;
+  - `UNBALANCED_OPERATION` bloqueia as contas da operação (débito, crédito e as dos lançamentos);
+  - `WORKSPACE_TOTAL_NONZERO` congela as movimentações da turma inteira.
+  - Como o ledger sempre soma zero, alterar o saldo de uma única conta também deixa o total diferente de zero: a turma congela junto com a conta. Só divergências que se compensam (ou do lado do ledger) ficam restritas às contas.
+- **Um bloqueio ativo por escopo:** índices únicos parciais e `ON CONFLICT DO NOTHING`. Repetir a reconciliação, inclusive em paralelo, grava nova evidência e não duplica nem apaga o bloqueio.
+- **Ordem entre leitura e gravação:** a reconciliação lê num snapshot `REPEATABLE READ` somente leitura e, em seguida, abre uma transação de escrita (`READ COMMITTED`) que grava evidência, bloqueios e auditoria. Para criar bloqueios, ela trava como as movimentações: congelamento, a trava consultiva exclusiva `finbank:workspace:<id>` (espera as movimentações em curso, que seguram a compartilhada); bloqueio de conta, a compartilhada e as linhas das contas com `FOR NO KEY UPDATE` em ordem de id. Depois do commit, nenhuma movimentação que não viu o bloqueio continua em curso. Uma movimentação no intervalo entre o snapshot e a gravação não desfaz a divergência, porque os caminhos normais não criam nem corrigem divergência.
+- **PaymentExecution:** depois das travas do workspace e das contas, lê os bloqueios ativos e recusa com `INTEGRITY_HOLD` (`field`: `workspace`, `debit` ou `credit`) antes da conferência do bloqueio do facilitador, sem lançamento. Vale para transferência, estorno, crédito e PIX. A repetição de uma operação já executada continua devolvendo o resultado original, sem movimentar. A preparação de turma não é afetada, porque cria uma turma nova.
+- **Casos de uso:** crédito por HTTP 409 `INTEGRITY_HOLD`; PIX `REJECTED` com `INTEGRITY_HOLD`. Saldo, extrato e histórico continuam legíveis; o saldo do cliente e a conta vista pelo facilitador trazem `integrityHold`, sem o detalhe da divergência.
+- **Bloqueios independentes:** o bloqueio do facilitador (DEV-030, `account.status`) e o de integridade coexistem; desbloquear um não libera o outro.
+
+**Facilitador, por HTTP** (`/api/v1/facilitator/workspaces/{workspaceId}`), sem vínculo ou de outra turma 404, cliente 403:
+
+| Rota | Resposta |
+|---|---|
+| `POST /reconciliations` | 201 `{ run, createdHolds }`: a execução e os bloqueios criados agora |
+| `GET /reconciliations?limit=20&cursor=` | `{ items, nextCursor }`, da mais recente para a mais antiga |
+| `GET /reconciliations/{runId}` | A execução, com as divergências |
+| `GET /integrity-holds?status=ACTIVE\|RELEASED&limit=20&cursor=` | Bloqueios ativos e encerrados |
+
+- Valores em texto decimal com sinal (`recorded`, `ledger`, `difference`, `sum`, `total`); contas por `accountId` e `customerId` (null nas contas técnicas). Nenhum dado pessoal.
+- **Nenhuma rota libera.** O usuário de execução não tem `UPDATE` em `integrity_hold`: a liberação só acontece pela linha de comando, que conecta como dono.
+
+**Operador, pela linha de comando:**
+
+```sh
+DATABASE_URL=<url do dono> npm run admin -- reconcile --alias minha-turma
+DATABASE_URL=<url do dono> npm run admin -- integrity list --alias minha-turma
+DATABASE_URL=<url do dono> npm run admin -- integrity release --alias minha-turma --account <conta> --justification "Saldo conferido na investigação"
+DATABASE_URL=<url do dono> npm run admin -- integrity release --alias minha-turma --workspace --justification "Saldo conferido na investigação"
+```
+
+- **Liberação (D17):** roda uma reconciliação nova (gravada como `RELEASE`) e, sob as mesmas travas, confere de novo o escopo. A conta só se libera sem divergência que a cite; a turma, só com a reconciliação inteira consistente. Divergente: saída 3, bloqueio mantido, evidência e auditoria registradas. Justificativa de 10 a 200 caracteres.
+- **No banco:** um trigger aceita só a marcação de liberação, uma vez, apontando para uma execução `RELEASE` posterior ao bloqueio e consistente para o escopo; o bloqueio nunca é apagado.
+- **Auditoria:** `RECONCILIATION_RUN`, `INTEGRITY_HOLD_CREATE` e `INTEGRITY_HOLD_RELEASE` (recusada com resultado `UNCHANGED`), só com identificadores.
+- **Saída:** só identificadores, motivos e valores; 0 sucesso, 1 falha, 2 uso ou entrada inválida, 3 turma inexistente, sem bloqueio ativo no escopo ou escopo divergente.
 
 ## Convenção de módulos
 
@@ -490,7 +534,7 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
 - `src/<módulo>/`: módulo NestJS. Controllers traduzem HTTP e delegam a serviços de caso de uso.
 - `src/persistence/`: adaptador de infraestrutura; sem regras de negócio. Portas de repositório serão criadas quando houver caso de uso concreto.
 - Quando houver regra de domínio, ela fica em código sem dependência de NestJS, HTTP ou Prisma; portas e adaptadores são criados somente quando houver necessidade concreta (sem pastas ou interfaces vazias).
-- PaymentExecution (`src/payment-execution/`) é o único módulo autorizado a alterar saldos; `test/unit/architecture.spec.ts` falha se outro arquivo de `src/` escrever em contas, operações ou ledger. A reconciliação (`src/reconciliation/`) só lê.
+- PaymentExecution (`src/payment-execution/`) é o único módulo autorizado a alterar saldos; `test/unit/architecture.spec.ts` falha se outro arquivo de `src/` escrever em contas, operações ou ledger. A reconciliação (`src/reconciliation/`) lê ledger e saldos e grava só a evidência e os bloqueios de integridade (DEV-044).
 
 ## Imagem Docker (DEV-004)
 

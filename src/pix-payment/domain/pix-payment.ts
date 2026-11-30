@@ -10,7 +10,7 @@ export const PIX_PAYMENT_STATUSES = ['COMPLETED', 'REJECTED'] as const;
 export type PixPaymentStatus = (typeof PIX_PAYMENT_STATUSES)[number];
 
 /** Motivos de recusa persistidos: resultado financeiro, nunca falha técnica. */
-export const REJECTION_REASONS = ['RECIPIENT_CHANGED', 'SELF_TRANSFER', 'RECIPIENT_UNAVAILABLE', 'PAYER_ACCOUNT_BLOCKED', 'INSUFFICIENT_FUNDS'] as const;
+export const REJECTION_REASONS = ['RECIPIENT_CHANGED', 'SELF_TRANSFER', 'RECIPIENT_UNAVAILABLE', 'PAYER_ACCOUNT_BLOCKED', 'INSUFFICIENT_FUNDS', 'INTEGRITY_HOLD'] as const;
 export type RejectionReason = (typeof REJECTION_REASONS)[number];
 
 /** Campos recusados pelo formato (400), sem valores. */

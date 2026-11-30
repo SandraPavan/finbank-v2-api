@@ -27,6 +27,7 @@ class FakeStore implements PaymentExecutionStore {
   calls: string[] = [];
   workspaceStatus: 'ACTIVE' | 'ARCHIVED' | null = 'ACTIVE';
   contra: string | null = null;
+  holds: { workspace: boolean; accountIds: string[] } = { workspace: false, accountIds: [] };
 
   transaction<T>(work: (tx: PaymentExecutionTransaction) => Promise<T>): Promise<T> {
     const tx: PaymentExecutionTransaction = {
@@ -60,6 +61,10 @@ class FakeStore implements PaymentExecutionStore {
       lockAccounts: (_ws, ids) => {
         this.calls.push('lock');
         return Promise.resolve(ids.flatMap((id) => (this.accounts.has(id) ? [this.accounts.get(id)!] : [])));
+      },
+      findIntegrityHolds: (_ws, ids) => {
+        this.calls.push('holds');
+        return Promise.resolve({ workspace: this.holds.workspace, accountIds: this.holds.accountIds.filter((id) => ids.includes(id)) });
       },
       insertEntries: (_ws, _op, entries) => {
         this.calls.push('entries');
@@ -124,7 +129,7 @@ describe('PaymentExecutionService.execute', () => {
       amountCents: 300n,
       replayed: false,
     });
-    expect(store.calls).toEqual(['workspace', 'register', 'lock', 'entries', `balance:${A}`, `balance:${B}`]);
+    expect(store.calls).toEqual(['workspace', 'register', 'lock', 'holds', 'entries', `balance:${A}`, `balance:${B}`]);
     expect(store.accounts.get(A)?.balanceCents).toBe(700n);
     expect(store.accounts.get(B)?.balanceCents).toBe(300n);
     expect(store.entries.reduce((s, e) => s + e.amountCents, 0n)).toBe(0n);
@@ -224,7 +229,7 @@ describe('PaymentExecutionService.reverse', () => {
       amountCents: 300n,
       replayed: false,
     });
-    expect(store.calls).toEqual(['find', 'workspace', 'register', 'lock', 'entries', `balance:${B}`, `balance:${A}`]);
+    expect(store.calls).toEqual(['find', 'workspace', 'register', 'lock', 'holds', 'entries', `balance:${B}`, `balance:${A}`]);
     expect(store.accounts.get(A)?.balanceCents).toBe(1_000n);
     expect(store.accounts.get(B)?.balanceCents).toBe(0n);
     expect(store.entries.slice(2)).toEqual([
@@ -322,6 +327,32 @@ describe('estados e crédito educacional (lógica de decisão)', () => {
     store.accounts.set(id, { ...store.accounts.get(id)!, status: 'BLOCKED' });
     await expect(service.execute(cmd())).rejects.toMatchObject({ code: 'ACCOUNT_BLOCKED' });
     expect(store.entries).toEqual([]);
+  });
+
+  it.each([
+    ['debit', A],
+    ['credit', B],
+  ])('bloqueio de integridade da conta (%s) recusa com o lado, sem lançar nem mudar saldo', async (field, id) => {
+    const { store, service } = setup();
+    store.holds = { workspace: false, accountIds: [id] };
+    await expect(service.execute(cmd())).rejects.toMatchObject({ code: 'INTEGRITY_HOLD', field });
+    expect(store.entries).toEqual([]);
+    expect(store.calls).not.toContain(`balance:${A}`);
+  });
+
+  it('turma congelada recusa toda movimentação, com precedência sobre o bloqueio do facilitador', async () => {
+    const { store, service } = setup();
+    store.holds = { workspace: true, accountIds: [] };
+    store.accounts.set(A, { ...store.accounts.get(A)!, status: 'BLOCKED' });
+    await expect(service.execute(cmd())).rejects.toMatchObject({ code: 'INTEGRITY_HOLD', field: 'workspace' });
+    expect(store.entries).toEqual([]);
+  });
+
+  it('bloqueio de integridade é lido depois das travas do workspace e das contas', async () => {
+    const { store, service } = setup();
+    store.holds = { workspace: true, accountIds: [] };
+    await expect(service.execute(cmd())).rejects.toMatchObject({ code: 'INTEGRITY_HOLD' });
+    expect(store.calls).toEqual(['workspace', 'register', 'lock', 'holds']);
   });
 
   it('repetição é devolvida mesmo com workspace arquivado e conta bloqueada depois', async () => {

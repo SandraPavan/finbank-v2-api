@@ -41,12 +41,12 @@ describe('reconcile', () => {
   });
 
   it('operação desequilibrada é UNBALANCED_OPERATION', () => {
-    const report = reconcile(WS, { ...clean, unbalancedOperations: [{ operationId: OP, entryCount: 1, sumCents: -5n }] });
-    expect(report.divergences).toEqual([{ type: 'UNBALANCED_OPERATION', operationId: OP, entryCount: 1, sumCents: -5n }]);
+    const report = reconcile(WS, { ...clean, unbalancedOperations: [{ operationId: OP, entryCount: 1, sumCents: -5n, accountIds: [B, A, B] }] });
+    expect(report.divergences).toEqual([{ type: 'UNBALANCED_OPERATION', operationId: OP, entryCount: 1, sumCents: -5n, accountIds: [A, B].sort() }]);
   });
 
   it('ignora linha equilibrada recebida por engano do adaptador', () => {
-    const report = reconcile(WS, { ...clean, unbalancedOperations: [{ operationId: OP, entryCount: 2, sumCents: 0n }] });
+    const report = reconcile(WS, { ...clean, unbalancedOperations: [{ operationId: OP, entryCount: 2, sumCents: 0n, accountIds: [A, B] }] });
     expect(report.consistent).toBe(true);
   });
 

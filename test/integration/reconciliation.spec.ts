@@ -135,9 +135,11 @@ describe('reconciliação em PostgreSQL real', () => {
     const unbalanced = report.divergences
       .filter((d) => d.type === 'UNBALANCED_OPERATION')
       .sort((x, y) => x.entryCount - y.entryCount);
+    // As contas da operação (débito, crédito e as dos lançamentos) acompanham a divergência (DEV-044, D18).
+    const involved = [ws.contra, a].sort();
     expect(unbalanced).toEqual([
-      { type: 'UNBALANCED_OPERATION', operationId: ids.empty, entryCount: 0, sumCents: 0n },
-      { type: 'UNBALANCED_OPERATION', operationId: ids.single, entryCount: 1, sumCents: -10n },
+      { type: 'UNBALANCED_OPERATION', operationId: ids.empty, entryCount: 0, sumCents: 0n, accountIds: involved },
+      { type: 'UNBALANCED_OPERATION', operationId: ids.single, entryCount: 1, sumCents: -10n, accountIds: involved },
     ]);
     expect(report.divergences.filter((d) => d.type === 'BALANCE_MISMATCH')).toEqual([
       { type: 'BALANCE_MISMATCH', accountId: ws.contra, recordedCents: 0n, ledgerCents: -10n },

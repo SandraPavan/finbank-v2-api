@@ -192,6 +192,17 @@ async function run(tx: PaymentExecutionTransaction, input: RegisterOperationInpu
   if (debit === undefined || credit === undefined) {
     throw new PaymentExecutionError('ACCOUNT_NOT_FOUND');
   }
+  // Bloqueio de integridade (DEV-044) antes do bloqueio do facilitador: lido sob as travas, recusa sem lançamento.
+  const holds = await tx.findIntegrityHolds(input.workspaceId, [debit.id, credit.id]);
+  if (holds.workspace) {
+    throw new PaymentExecutionError('INTEGRITY_HOLD', { field: 'workspace' });
+  }
+  if (holds.accountIds.includes(debit.id)) {
+    throw new PaymentExecutionError('INTEGRITY_HOLD', { field: 'debit' });
+  }
+  if (holds.accountIds.includes(credit.id)) {
+    throw new PaymentExecutionError('INTEGRITY_HOLD', { field: 'credit' });
+  }
   // O lado bloqueado vai no erro (sem valores): quem chama pode distinguir origem de destino.
   if (debit.status !== 'ACTIVE') {
     throw new PaymentExecutionError('ACCOUNT_BLOCKED', { field: 'debit' });

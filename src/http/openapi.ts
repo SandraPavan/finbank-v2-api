@@ -2,6 +2,7 @@ import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, PAGE_MAX_OFFSET } from './page.js';
 import { PROBLEMS, type ProblemCode } from './problem.js';
 import { MAX_ACTIVE_KEYS, PIX_KEY_TYPES } from '../pix-key/domain/pix-key.js';
 import { HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
+import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
 
@@ -152,6 +153,49 @@ const BUSINESS_DATE = { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' 
 const ONBOARDING_STATUS = { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] };
 const ACCOUNT_STATUS = { type: 'string', enum: ['ACTIVE', 'BLOCKED'] };
 const MONEY = { type: 'string', pattern: '^[0-9]+\\.[0-9]{2}$', description: 'Reais com duas casas' };
+const SIGNED_MONEY = { type: 'string', pattern: '^-?[0-9]+\\.[0-9]{2}$', description: 'Reais com duas casas, com sinal quando negativo' };
+const INTEGRITY_HOLD = { type: 'boolean', description: 'Movimentações suspensas por bloqueio de integridade (conta ou turma), independente de status; sem o detalhe da divergência' };
+const UUID_FIELD = { type: 'string', format: 'uuid' };
+const NULLABLE_UUID = { type: ['string', 'null'], format: 'uuid' };
+const DIVERGENCE_TYPE = { type: 'string', enum: ['BALANCE_MISMATCH', 'UNBALANCED_OPERATION', 'WORKSPACE_TOTAL_NONZERO'] };
+const DIVERGENCE = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['type', 'accountId', 'customerId', 'recorded', 'ledger', 'difference'],
+      properties: {
+        type: { type: 'string', enum: ['BALANCE_MISMATCH'] },
+        accountId: UUID_FIELD,
+        customerId: NULLABLE_UUID,
+        recorded: SIGNED_MONEY,
+        ledger: SIGNED_MONEY,
+        difference: SIGNED_MONEY,
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['type', 'operationId', 'entryCount', 'sum', 'accounts'],
+      properties: {
+        type: { type: 'string', enum: ['UNBALANCED_OPERATION'] },
+        operationId: UUID_FIELD,
+        entryCount: { type: 'integer', minimum: 0 },
+        sum: SIGNED_MONEY,
+        accounts: {
+          type: 'array',
+          items: { type: 'object', additionalProperties: false, required: ['accountId', 'customerId'], properties: { accountId: UUID_FIELD, customerId: NULLABLE_UUID } },
+        },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['type', 'total'],
+      properties: { type: { type: 'string', enum: ['WORKSPACE_TOTAL_NONZERO'] }, total: SIGNED_MONEY },
+    },
+  ],
+};
 const ACCOUNT_STATE_FIELDS = {
   workspaceId: { type: 'string', format: 'uuid' },
   customerId: { type: 'string', format: 'uuid' },
@@ -498,6 +542,57 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/facilitator/workspaces/{workspaceId}/reconciliations': {
+      post: {
+        operationId: 'reconcileWorkspace',
+        summary: 'Reconcilia a turma: grava a evidência e cria bloqueios de integridade para as divergências (conta ou turma inteira); repetir não duplica bloqueio ativo. Nada é corrigido e nenhuma rota libera bloqueio',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, ...CSRF_PARAMETER],
+        responses: {
+          201: { description: 'Execução registrada', headers: CORRELATION, content: json('ReconciliationOutcome') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+      get: {
+        operationId: 'listReconciliations',
+        summary: 'Execuções de reconciliação da turma, da mais recente para a mais antiga, com as divergências',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, { $ref: '#/components/parameters/IntegrityLimit' }, { $ref: '#/components/parameters/IntegrityCursor' }],
+        responses: {
+          200: { description: 'Página de execuções', headers: CORRELATION, content: json('ReconciliationRunPage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/reconciliations/{runId}': {
+      get: {
+        operationId: 'getReconciliation',
+        summary: 'Uma execução de reconciliação da turma, com as divergências',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, { $ref: '#/components/parameters/RunId' }],
+        responses: {
+          200: { description: 'Execução', headers: CORRELATION, content: json('ReconciliationRun') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/integrity-holds': {
+      get: {
+        operationId: 'listIntegrityHolds',
+        summary: 'Bloqueios de integridade da turma, ativos e encerrados, do mais recente ao mais antigo; somente leitura (a liberação é do operador)',
+        security: SESSION_SECURITY,
+        parameters: [
+          { $ref: '#/components/parameters/WorkspaceId' },
+          { $ref: '#/components/parameters/IntegrityHoldStatusFilter' },
+          { $ref: '#/components/parameters/IntegrityLimit' },
+          { $ref: '#/components/parameters/IntegrityCursor' },
+        ],
+        responses: {
+          200: { description: 'Página de bloqueios', headers: CORRELATION, content: json('IntegrityHoldPage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
     '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/account/statement': {
       get: {
         operationId: 'getCustomerStatement',
@@ -534,7 +629,7 @@ export const OPENAPI_DOCUMENT = {
         responses: {
           201: { description: 'Crédito executado', headers: CORRELATION, content: json('EducationalCredit') },
           200: { description: 'Repetição da mesma chave e do mesmo conteúdo: o crédito original', headers: CORRELATION, content: json('EducationalCredit') },
-          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'ACCOUNT_BLOCKED', 'IDEMPOTENCY_CONFLICT', 'CREDIT_LIMIT_EXCEEDED'),
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'ACCOUNT_BLOCKED', 'INTEGRITY_HOLD', 'IDEMPOTENCY_CONFLICT', 'CREDIT_LIMIT_EXCEEDED'),
         },
       },
     },
@@ -811,6 +906,33 @@ export const OPENAPI_DOCUMENT = {
         description: 'Opaco: o nextCursor da página anterior',
         schema: { type: 'string' },
       },
+      IntegrityLimit: {
+        name: 'limit',
+        in: 'query',
+        required: false,
+        schema: { type: 'integer', minimum: 1, maximum: LIST_MAX_LIMIT, default: LIST_DEFAULT_LIMIT },
+      },
+      IntegrityCursor: {
+        name: 'cursor',
+        in: 'query',
+        required: false,
+        description: 'Opaco: o nextCursor da página anterior',
+        schema: { type: 'string' },
+      },
+      IntegrityHoldStatusFilter: {
+        name: 'status',
+        in: 'query',
+        required: false,
+        description: 'Sem o filtro: ativos e encerrados',
+        schema: { type: 'string', enum: ['ACTIVE', 'RELEASED'] },
+      },
+      RunId: {
+        name: 'runId',
+        in: 'path',
+        required: true,
+        description: 'De outra turma, inexistente ou malformado: o mesmo 404',
+        schema: { type: 'string', format: 'uuid' },
+      },
       Offset: {
         name: 'offset',
         in: 'query',
@@ -938,6 +1060,7 @@ export const OPENAPI_DOCUMENT = {
       AccountState: fields(ACCOUNT_STATE_FIELDS),
       CustomerAccount: fields({
         ...ACCOUNT_STATE_FIELDS,
+        integrityHold: INTEGRITY_HOLD,
         balance: MONEY,
         history: {
           type: 'array',
@@ -986,6 +1109,7 @@ export const OPENAPI_DOCUMENT = {
       OwnAccount: fields({
         accountId: { type: 'string', format: 'uuid' },
         status: ACCOUNT_STATUS,
+        integrityHold: INTEGRITY_HOLD,
         balance: MONEY,
         currency: { type: 'string', enum: ['BRL'] },
       }),
@@ -1047,6 +1171,42 @@ export const OPENAPI_DOCUMENT = {
         nextOffset: { type: ['integer', 'null'], description: 'Início da próxima página; null na última' },
       }),
       CustomerState: fields(CUSTOMER_FIELDS),
+      ReconciliationRun: fields({
+        runId: UUID_FIELD,
+        workspaceId: UUID_FIELD,
+        purpose: { type: 'string', enum: ['CHECK', 'RELEASE'], description: 'RELEASE: reconciliação nova feita pelo operador antes de liberar' },
+        triggeredBy: { type: 'string', enum: ['FACILITATOR', 'OPERATOR'] },
+        consistent: { type: 'boolean' },
+        accountCount: { type: 'integer', minimum: 0 },
+        operationCount: { type: 'integer', minimum: 0 },
+        divergences: { type: 'array', items: DIVERGENCE },
+        createdAt: { type: 'string', format: 'date-time' },
+      }),
+      IntegrityHold: fields({
+        holdId: UUID_FIELD,
+        scope: { type: 'string', enum: ['ACCOUNT', 'WORKSPACE'], description: 'WORKSPACE congela as movimentações da turma inteira' },
+        accountId: NULLABLE_UUID,
+        customerId: NULLABLE_UUID,
+        reason: DIVERGENCE_TYPE,
+        originRunId: UUID_FIELD,
+        createdAt: { type: 'string', format: 'date-time' },
+        status: { type: 'string', enum: ['ACTIVE', 'RELEASED'] },
+        releasedAt: { type: ['string', 'null'], format: 'date-time' },
+        releaseRunId: NULLABLE_UUID,
+        releaseJustification: { type: ['string', 'null'] },
+      }),
+      ReconciliationOutcome: fields({
+        run: { $ref: '#/components/schemas/ReconciliationRun' },
+        createdHolds: { type: 'array', items: { $ref: '#/components/schemas/IntegrityHold' }, description: 'Só os criados agora; um bloqueio já ativo no escopo não se repete' },
+      }),
+      ReconciliationRunPage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/ReconciliationRun' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
+      }),
+      IntegrityHoldPage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/IntegrityHold' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
+      }),
       Problem: {
         type: 'object',
         additionalProperties: false,

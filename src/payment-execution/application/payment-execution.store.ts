@@ -24,6 +24,12 @@ export interface LockedAccount {
   readonly balanceCents: bigint;
 }
 
+/** Bloqueios de integridade ativos que alcançam a movimentação (DEV-044): a turma congelada e as contas bloqueadas. */
+export interface IntegrityHolds {
+  readonly workspace: boolean;
+  readonly accountIds: readonly string[];
+}
+
 export interface AccountView {
   readonly id: string;
   readonly workspaceId: string;
@@ -72,6 +78,11 @@ export interface PaymentExecutionTransaction {
   lockAccounts(workspaceId: string, accountIds: readonly string[]): Promise<readonly LockedAccount[]>;
   insertEntries(workspaceId: string, operationId: string, entries: readonly LedgerEntryDraft[]): Promise<void>;
   setBalance(workspaceId: string, accountId: string, balanceCents: bigint): Promise<void>;
+  /**
+   * Bloqueios de integridade ativos do workspace e das contas informadas, lidos depois das travas do workspace e das contas:
+   * um bloqueio confirmado antes delas é sempre visto.
+   */
+  findIntegrityHolds(workspaceId: string, accountIds: readonly string[]): Promise<IntegrityHolds>;
   /** Soma dos créditos educacionais já executados para a conta, sem contar a operação indicada. */
   sumEducationalCredits(workspaceId: string, accountId: string, excludingOperationId: string): Promise<bigint>;
 }
