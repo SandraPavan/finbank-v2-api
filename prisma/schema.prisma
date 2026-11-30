@@ -92,6 +92,24 @@ enum WorkspaceStatus {
   @@map("workspace_status")
 }
 
+enum PixKeyType {
+  CPF
+  EMAIL
+  PHONE
+  RANDOM
+
+  @@map("pix_key_type")
+}
+
+/// REQUESTED existe no contrato, mas nunca é gravado: a ativação é síncrona (CHECK na migração).
+enum PixKeyStatus {
+  REQUESTED
+  ACTIVE
+  DELETED
+
+  @@map("pix_key_status")
+}
+
 enum AccountStatus {
   ACTIVE
   BLOCKED
@@ -443,7 +461,9 @@ model CustomerAccount {
   createdAt   DateTime     @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
   identity    UserIdentity @relation(fields: [identityId, workspaceId], references: [id, workspaceId], onDelete: Restrict, onUpdate: Restrict)
   account     Account      @relation(fields: [workspaceId, accountId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
+  pixKeys     PixKey[]
 
+  @@unique([identityId, workspaceId, accountId])
   @@map("customer_account")
 }
 
@@ -531,4 +551,25 @@ model WorkspacePreparationItem {
 
   @@id([preparationId, reference])
   @@map("workspace_preparation_item")
+}
+
+/// Chave PIX do cliente. Valor canônico pelo cadastro; unicidade entre ativas do workspace em índice parcial da migração.
+/// Limite de cinco ativas por cliente e ciclo de vida (só ACTIVE → DELETED) garantidos por triggers.
+model PixKey {
+  id                 String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId        String          @map("workspace_id") @db.Uuid
+  identityId         String          @map("identity_id") @db.Uuid
+  accountId          String          @map("account_id") @db.Uuid
+  type               PixKeyType
+  value              String          @db.VarChar(254)
+  status             PixKeyStatus
+  idempotencyKey     String          @map("idempotency_key") @db.VarChar(128)
+  requestFingerprint String          @map("request_fingerprint") @db.Char(64)
+  createdAt          DateTime        @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  deletedAt          DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  owner              CustomerAccount @relation(fields: [identityId, workspaceId, accountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_key_customer_account_fkey")
+
+  @@unique([workspaceId, identityId, idempotencyKey])
+  @@index([identityId, createdAt])
+  @@map("pix_key")
 }

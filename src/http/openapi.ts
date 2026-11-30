@@ -1,5 +1,6 @@
 import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, PAGE_MAX_OFFSET } from './page.js';
 import { PROBLEMS, type ProblemCode } from './problem.js';
+import { MAX_ACTIVE_KEYS, PIX_KEY_TYPES } from '../pix-key/domain/pix-key.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
 
 // Contrato de /api/v1, escrito à mão e conferido por testes contra as rotas e respostas reais.
@@ -103,6 +104,15 @@ const fields = (properties: Record<string, unknown>) => ({
   required: Object.keys(properties),
   properties,
 });
+
+const PIX_KEY_FIELDS = {
+  id: { type: 'string', format: 'uuid' },
+  type: { type: 'string', enum: [...PIX_KEY_TYPES] },
+  value: { type: 'string', description: 'Canônico: CPF com 11 dígitos, celular em E.164 (+55), e-mail normalizado ou UUID v4' },
+  status: { type: 'string', enum: ['ACTIVE', 'DELETED'] },
+  createdAt: { type: 'string', format: 'date-time' },
+  deletedAt: { type: ['string', 'null'], format: 'date-time' },
+};
 
 const SESSION_FIELDS = {
   identityId: { type: 'string', format: 'uuid' },
@@ -536,6 +546,66 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/pix/keys': {
+      post: {
+        operationId: 'createPixKey',
+        summary: 'Cadastra chave PIX do próprio cliente; o valor vem do cadastro e a aleatória é gerada no servidor',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, ...CSRF_PARAMETER],
+        requestBody: { required: true, content: json('PixKeyRequest') },
+        responses: {
+          201: { description: 'Chave cadastrada e ativa', headers: CORRELATION, content: json('PixKey') },
+          200: { description: 'Repetição da mesma chave e do mesmo conteúdo: a chave original, em qualquer estado', headers: CORRELATION, content: json('PixKey') },
+          ...problems(
+            ...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'ACCOUNT_BLOCKED', 'IDEMPOTENCY_CONFLICT',
+            'PIX_KEY_ALREADY_REGISTERED', 'PIX_KEY_DATA_UNAVAILABLE', 'PIX_KEY_LIMIT_EXCEEDED',
+          ),
+        },
+      },
+      get: {
+        operationId: 'listOwnPixKeys',
+        summary: 'Chaves PIX ativas do próprio cliente, em ordem de criação',
+        security: SESSION_SECURITY,
+        responses: {
+          200: { description: 'Chaves ativas', headers: CORRELATION, content: json('PixKeyList') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
+    },
+    '/api/v1/pix/keys/{keyId}': {
+      get: {
+        operationId: 'getOwnPixKey',
+        summary: 'Chave PIX do próprio cliente, em qualquer estado',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/PixKeyId' }],
+        responses: {
+          200: { description: 'Chave', headers: CORRELATION, content: json('PixKey') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+      delete: {
+        operationId: 'deleteOwnPixKey',
+        summary: 'Exclusão lógica da chave; repetir devolve a chave excluída. Permitida com a conta bloqueada',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/PixKeyId' }, ...CSRF_PARAMETER],
+        responses: {
+          200: { description: 'Chave excluída', headers: CORRELATION, content: json('PixKey') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys': {
+      get: {
+        operationId: 'listCustomerPixKeys',
+        summary: 'Chaves PIX ativas de um cliente da turma, somente leitura',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, { $ref: '#/components/parameters/CustomerId' }],
+        responses: {
+          200: { description: 'Chaves ativas do cliente', headers: CORRELATION, content: json('CustomerPixKeyList') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
     '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/disable': customerState(
       'disableCustomer',
       'Desativa o cliente e encerra as sessões dele',
@@ -595,6 +665,13 @@ export const OPENAPI_DOCUMENT = {
         in: 'query',
         required: false,
         schema: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
+      },
+      PixKeyId: {
+        name: 'keyId',
+        in: 'path',
+        required: true,
+        description: 'De outro cliente, inexistente ou malformado: o mesmo 404',
+        schema: { type: 'string', format: 'uuid' },
       },
       CustomerId: {
         name: 'customerId',
@@ -760,6 +837,15 @@ export const OPENAPI_DOCUMENT = {
             changedAt: { type: 'string', format: 'date-time' },
           }),
         },
+      }),
+      PixKeyRequest: fields({
+        type: { type: 'string', enum: [...PIX_KEY_TYPES], description: 'Só o tipo: CPF e telefone vêm da solicitação aprovada, e-mail da identidade, aleatória gerada no servidor' },
+      }),
+      PixKey: fields(PIX_KEY_FIELDS),
+      PixKeyList: fields({ items: { type: 'array', maxItems: MAX_ACTIVE_KEYS, items: fields(PIX_KEY_FIELDS) } }),
+      CustomerPixKeyList: fields({
+        customerId: { type: 'string', format: 'uuid' },
+        items: { type: 'array', maxItems: MAX_ACTIVE_KEYS, items: fields(PIX_KEY_FIELDS) },
       }),
       OwnAccount: fields({
         accountId: { type: 'string', format: 'uuid' },

@@ -239,9 +239,11 @@ describe('aprovação do onboarding (PactumJS, PostgreSQL real)', () => {
       const facilitator = await h.facilitator();
       // O trigger recusa quem não é cliente antes mesmo da chave estrangeira.
       expect(await link2(facilitator.id, ws.id, spare.id)).toBe('23514');
-      for (const sql of ['UPDATE "customer_account" SET "account_id" = "account_id"', 'DELETE FROM "customer_account"', 'TRUNCATE "customer_account"']) {
+      for (const sql of ['UPDATE "customer_account" SET "account_id" = "account_id"', 'DELETE FROM "customer_account"']) {
         expect(await sqlState(h.db.client.$executeRawUnsafe(sql)), sql).toBe('23001');
       }
+      // Truncamento recusado: desde as chaves PIX, pela chave estrangeira que referencia o vínculo (0A000), antes do trigger.
+      expect(await sqlState(h.db.client.$executeRawUnsafe('TRUNCATE "customer_account"'))).toBe('0A000');
     });
   });
 });

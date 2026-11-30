@@ -359,6 +359,42 @@ Somente leitura: o saldo é o materializado e o extrato são os lançamentos do 
 - Conta bloqueada e workspace arquivado continuam legíveis; cliente sem conta 404; sessão restrita 403 `PASSWORD_CHANGE_REQUIRED`. Leituras não geram auditoria.
 - **Migração `20261208000000_ledger_entry_statement_index`:** aditiva (índice do extrato).
 
+## Chaves PIX (DEV-038)
+
+Cadastro, consulta e exclusão das chaves do próprio cliente, e consulta das chaves ativas pelo facilitador. Tudo simulado: sem diretório externo, sem confirmação por SMS ou e-mail. Não movimenta saldo nem resolve chave para pagamento.
+
+| Rota | Quem | Resposta |
+|---|---|---|
+| `POST /api/v1/pix/keys` com `Idempotency-Key` e `{ "type": "CPF" \| "EMAIL" \| "PHONE" \| "RANDOM" }` | Cliente | 201 (nova) ou 200 (repetição) com a chave |
+| `GET /api/v1/pix/keys` | Cliente | `{ items }`: as chaves ativas, em ordem de criação |
+| `GET /api/v1/pix/keys/{keyId}` | Cliente | A chave própria, em qualquer estado |
+| `DELETE /api/v1/pix/keys/{keyId}` | Cliente | 200 com a chave excluída |
+| `GET /api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys` | Facilitador vinculado | `{ customerId, items }`: as chaves ativas, somente leitura |
+
+- **Chave:** `{ id, type, value, status, createdAt, deletedAt }`.
+- **Valor pelo cadastro, nunca pelo cliente:** o corpo tem só o tipo, e um campo `value` é recusado com 400.
+  - **CPF:** 11 dígitos, da solicitação de abertura aprovada e vinculada ao cliente.
+  - **Telefone:** só celular (DDD + 9 + oito dígitos), em E.164 (`+55…`), da mesma solicitação.
+  - **E-mail:** o e-mail normalizado da identidade.
+  - **Aleatória:** UUID v4 gerado no servidor.
+  - **Sem o dado:** cliente sem solicitação aprovada (criado pela linha de comando ou pelo seed) ou telefone fixo recebe 422 `PIX_KEY_DATA_UNAVAILABLE`.
+- **Unicidade:** uma chave ativa identifica uma só conta no workspace (índice único parcial `pix_key_active_value_key`). Outra ativa com o mesmo valor: 409 `PIX_KEY_ALREADY_REGISTERED`. A mesma chave em outro workspace é aceita.
+- **Limite:** cinco chaves ativas por cliente, somando os tipos; a sexta recebe 422 `PIX_KEY_LIMIT_EXCEEDED`, e a exclusão libera a posição.
+  - **Aplicação:** confere o limite sob uma trava consultiva por cliente.
+  - **Banco:** o trigger `pix_key_active_limit` toma a mesma trava e recusa a sexta (SQLSTATE `PK001`), mesmo sem a aplicação.
+- **Ciclo de vida:** `REQUESTED` existe no contrato, mas não é gravado, porque a ativação é síncrona (CHECK).
+  - **Transição única:** só `ACTIVE → DELETED`, com `deleted_at`. Nenhuma outra coluna muda, e não há remoção nem truncamento (triggers e privilégios por coluna).
+  - **Novo cadastro:** cadastrar de novo uma chave excluída cria outro registro, e o anterior fica intacto.
+  - **Sem edição:** não há edição de chave.
+- **Idempotência:**
+  - **Cadastro:** chave única por workspace, cliente e `Idempotency-Key`. Mesmo corpo devolve a chave original (200), mesmo depois de excluída ou com a conta bloqueada; outro corpo dá 409 `IDEMPOTENCY_CONFLICT`.
+  - **Exclusão:** idempotente pelo estado; repetir devolve a chave excluída, sem nova auditoria.
+- **Conta bloqueada:** consulta e exclui, mas não cadastra (409 `ACCOUNT_BLOCKED`). Workspace arquivado: cadastro e exclusão 409 `WORKSPACE_ARCHIVED`.
+- **Respostas 404:** chave de outro cliente, inexistente ou malformada, e cliente fora do workspace na rota do facilitador.
+- **Parâmetros de consulta:** recusados com 400.
+- **Auditoria e sigilo:** `PIX_KEY_CREATE` e `PIX_KEY_DELETE`, com o recurso `PIX_KEY`, só com identificadores. Valores de CPF, telefone, e-mail ou chave nunca vão para auditoria, logs ou erros; só a própria chave na resposta os mostra.
+- **Migração `20261210000000_pix_key`:** aditiva (tabela `pix_key` e índice único de `customer_account` como alvo da chave estrangeira composta).
+
 ## Relógio simulado (DEV-025)
 
 `src/simulation-clock/`: data de negócio por workspace (`YYYY-MM-DD`), independente do tempo real e sem conversão de fuso.

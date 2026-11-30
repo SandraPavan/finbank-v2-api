@@ -196,7 +196,7 @@ describe('arquitetura da autorização', () => {
     }
   });
 
-  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio e da preparação', () => {
+  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação e das chaves PIX', () => {
     const users = files.filter((f) => !f.path.startsWith('access/') && imports(f.text).some((s) => /\/access\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'administration/http/facilitator-customers.controller.ts',
@@ -207,6 +207,8 @@ describe('arquitetura da autorização', () => {
       'enrollment/http/enrollment.controller.ts',
       'onboarding/http/onboarding-administration.controller.ts',
       'onboarding/http/onboarding.controller.ts',
+      'pix-key/http/facilitator-pix-key.controller.ts',
+      'pix-key/http/pix-key.controller.ts',
       'simulation-clock/http/simulation-clock.controller.ts',
       'workspace-preparation/http/workspace-preparation.controller.ts',
     ]);
@@ -451,5 +453,34 @@ describe('arquitetura da conta do cliente', () => {
     }
     const users = files.filter((f) => !f.path.startsWith('bank-account/') && imports(f.text).some((s) => /\/bank-account\//.test(s)));
     expect(users.map((f) => f.path)).toEqual(['app.module.ts']);
+  });
+});
+
+describe('arquitetura das chaves PIX', () => {
+  const module = files.filter((f) => f.path.startsWith('pix-key/'));
+
+  it('domínio e aplicação não importam NestJS, Prisma, HTTP nem adaptadores', () => {
+    const inner = module.filter((f) => /^pix-key\/(domain|application)\//.test(f.path));
+    expect(inner.length).toBeGreaterThan(1);
+    for (const file of inner) {
+      for (const spec of imports(file.text)) {
+        // Mesma camada, domínio do módulo, o tipo de acesso confirmado e o hash do Node para a impressão digital do pedido.
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^node:crypto$/);
+      }
+    }
+  });
+
+  it('não toca saldos, contas, operações nem ledger, e não registra logs', () => {
+    for (const file of module) {
+      expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
+      expect(file.text, file.path).not.toMatch(/console\.|Logger|balance_cents|balanceCents|ledger_entry|payment_operation|payment-execution/);
+    }
+  });
+
+  it('só a raiz compõe o módulo; o contrato HTTP lê apenas as constantes do domínio', () => {
+    const users = files.filter((f) => !f.path.startsWith('pix-key/') && imports(f.text).some((s) => /\/pix-key\//.test(s)));
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts']);
+    const openapi = files.find((f) => f.path === 'http/openapi.ts');
+    expect(imports(openapi?.text ?? '').filter((s) => s.includes('pix-key'))).toEqual(['../pix-key/domain/pix-key.js']);
   });
 });
