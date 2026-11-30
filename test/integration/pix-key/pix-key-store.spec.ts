@@ -69,7 +69,8 @@ describe('chaves PIX no PostgreSQL real', () => {
       expect(await sqlState(h.db.client.pixKey.update({ where: { id }, data: { value: 'outra@example.test' } }))).toBe('23001');
       expect(await sqlState(h.db.client.pixKey.update({ where: { id }, data: { status: 'DELETED' } }))).toBeDefined();
       expect(await sqlState(h.db.client.pixKey.delete({ where: { id } }))).toBe('23001');
-      expect(await sqlState(h.db.client.$executeRawUnsafe('TRUNCATE "pix_key"'))).toBe('23001');
+      // Truncamento recusado: desde os pagamentos PIX, pela chave estrangeira que referencia a chave (0A000), antes do trigger.
+      expect(await sqlState(h.db.client.$executeRawUnsafe('TRUNCATE "pix_key"'))).toBe('0A000');
       expect((await store.delete(accessOf(person), id, 'corr-store-0002')).kind).toBe('DELETED');
       expect(await sqlState(h.db.client.pixKey.update({ where: { id }, data: { status: 'ACTIVE', deletedAt: null } }))).toBe('23001');
       expect(await h.db.client.pixKey.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'DELETED', value: person.email });

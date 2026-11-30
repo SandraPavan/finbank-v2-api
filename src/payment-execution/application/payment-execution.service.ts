@@ -101,6 +101,25 @@ export class PaymentExecutionService {
 }
 
 /**
+ * Transferência na transação recebida, pela mesma lógica de `execute` (por exemplo, o PIX, que grava a intenção
+ * e a auditoria na mesma transação). Qualquer erro deve desfazer o que esta chamada gravou.
+ */
+export async function transferInTransaction(tx: PaymentExecutionTransaction, raw: unknown): Promise<ExecutionResult> {
+  const command = parseTransferCommand(raw);
+  return run(tx, {
+    workspaceId: command.workspaceId,
+    operationKey: command.operationKey,
+    fingerprint: transferFingerprint(command),
+    type: 'TRANSFER',
+    reversesOperationId: null,
+    modality: command.modality,
+    debitAccountId: command.debitAccountId,
+    creditAccountId: command.creditAccountId,
+    amountCents: command.amountCents,
+  });
+}
+
+/**
  * Crédito educacional na transação recebida: a mesma lógica serve à transação própria e à de quem chama
  * (por exemplo, o crédito por HTTP, que grava registro e auditoria na mesma transação).
  */
@@ -173,8 +192,12 @@ async function run(tx: PaymentExecutionTransaction, input: RegisterOperationInpu
   if (debit === undefined || credit === undefined) {
     throw new PaymentExecutionError('ACCOUNT_NOT_FOUND');
   }
-  if (debit.status !== 'ACTIVE' || credit.status !== 'ACTIVE') {
-    throw new PaymentExecutionError('ACCOUNT_BLOCKED');
+  // O lado bloqueado vai no erro (sem valores): quem chama pode distinguir origem de destino.
+  if (debit.status !== 'ACTIVE') {
+    throw new PaymentExecutionError('ACCOUNT_BLOCKED', { field: 'debit' });
+  }
+  if (credit.status !== 'ACTIVE') {
+    throw new PaymentExecutionError('ACCOUNT_BLOCKED', { field: 'credit' });
   }
   if (input.type === 'EDUCATIONAL_CREDIT' && (debit.kind !== 'CONTRA' || credit.kind !== 'STANDARD')) {
     throw new PaymentExecutionError('ACCOUNT_NOT_ELIGIBLE');

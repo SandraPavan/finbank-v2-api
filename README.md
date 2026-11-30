@@ -395,6 +395,55 @@ Cadastro, consulta e exclusão das chaves do próprio cliente, e consulta das ch
 - **Auditoria e sigilo:** `PIX_KEY_CREATE` e `PIX_KEY_DELETE`, com o recurso `PIX_KEY`, só com identificadores. Valores de CPF, telefone, e-mail ou chave nunca vão para auditoria, logs ou erros; só a própria chave na resposta os mostra.
 - **Migração `20261210000000_pix_key`:** aditiva (tabela `pix_key` e índice único de `customer_account` como alvo da chave estrangeira composta).
 
+## PIX por chave (DEV-040)
+
+Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo interno: nenhum participante, diretório ou liquidação externa.
+
+| Rota | Resposta |
+|---|---|
+| `POST /api/v1/pix/payments/preview` com `{ keyType, key, amount }` | 200 `{ keyType, keyRef, amount, currency, recipient: { name, document } }`, sem gravar nada |
+| `POST /api/v1/pix/payments` com `Idempotency-Key` e `{ keyType, key, amount, keyRef }` | 201 (nova) ou 200 (repetição) com a intenção `{ paymentId, status, rejectionReason, modality, keyType, amount, currency, recipient, createdAt }` |
+| `GET /api/v1/pix/payments/{paymentId}` | A intenção do próprio pagador |
+
+- **Chave digitada:**
+  - **CPF:** com ou sem máscara.
+  - **Celular:** com ou sem `+55`, espaços, parênteses ou hífen.
+  - **E-mail:** normalizado.
+  - **Aleatória:** em qualquer caixa.
+
+  Sempre comparada pela forma canônica do cadastro (DEV-038).
+- **Valor:** texto com exatamente duas casas, maior que zero, sem vírgula, notação científica nem número JSON.
+- **Prévia:**
+  - **Resolução:** só a chave ativa da turma da sessão.
+  - **Mesmo 404 (`PIX_KEY_NOT_FOUND`):** chave inexistente, excluída, de outra turma ou de destinatário indisponível. Assim a prévia não revela o estado de contas alheias.
+  - **Outras recusas:** própria chave dá 422 `PIX_SELF_TRANSFER_NOT_ALLOWED`; conta do pagador bloqueada dá 409 `ACCOUNT_BLOCKED`.
+  - **Destinatário:** nome e CPF mascarado (`***.982.247-**`) do cadastro aprovado; sem cadastro, o e-mail mascarado (`an***@example.test`) e `document: null`.
+- **Confirmação numa transação só:**
+  - **Revalidações:** pagador e turma conferidos de novo, sob uma trava consultiva por pagador.
+  - **Repetição:** devolvida antes das regras.
+  - **Chave:** travada com `FOR SHARE`, o ponto de decisão diante de uma exclusão concorrente.
+  - **Execução:** pelo PaymentExecution (`transferWithin`, `TRANSFER` com modalidade `PIX_KEY`), até um `SAVEPOINT`.
+  - **Recusa do núcleo:** desfaz a operação que ele registrou (`ROLLBACK TO SAVEPOINT`).
+  - **Gravação:** a intenção (tabela `pix_payment`, só inserção) e a auditoria `PIX_PAYMENT_CONFIRM`.
+- **Resultado financeiro, não erro:**
+  - **`COMPLETED`:** aponta para a operação do núcleo; um trigger confere tipo, modalidade, contas e valor.
+  - **`REJECTED`:** guarda o motivo, sem lançamento:
+    - `RECIPIENT_CHANGED`: a chave não aponta mais para o `keyRef` da prévia (excluída ou cadastrada de novo);
+    - `SELF_TRANSFER`;
+    - `RECIPIENT_UNAVAILABLE`: destino bloqueado ou desativado;
+    - `PAYER_ACCOUNT_BLOCKED`;
+    - `INSUFFICIENT_FUNDS`.
+  - **Problem Details:** só para o que não grava intenção: formato, conflito de idempotência, turma arquivada, pagador sem conta e sessão.
+- **Idempotência:**
+  - **Escopo:** workspace, pagador e `Idempotency-Key`.
+  - **Mesmo conteúdo:** devolve o gravado, inclusive `REJECTED`, mesmo que o saldo mude depois.
+  - **Outro conteúdo:** 409.
+  - **Chave do núcleo:** SHA-256 de `pix-payment|pagador|chave`.
+  - **Falha técnica:** não grava nada; repetir com a mesma chave executa uma vez.
+- **Extrato:** pagador e recebedor veem `TRANSFER` com `PIX_KEY` pelas rotas da DEV-032; recusas não entram no extrato.
+- **Sigilo:** nada de chave, CPF, e-mail ou nome na auditoria, nos logs ou nos erros.
+- **Migração `20261211000000_pix_payment`:** aditiva (tabela `pix_payment` e índice único `(workspace_id, id)` em `pix_key`).
+
 ## Relógio simulado (DEV-025)
 
 `src/simulation-clock/`: data de negócio por workspace (`YYYY-MM-DD`), independente do tempo real e sem conversão de fuso.

@@ -46,7 +46,7 @@ const MESSAGES: Record<PaymentExecutionErrorCode, string> = {
 const SAFE_TECHNICAL_CODE = /^[A-Za-z0-9_]{2,40}$/;
 
 export interface PaymentExecutionErrorDetails {
-  /** Campo rejeitado (somente para INVALID_INPUT) e a regra violada; nunca o valor. */
+  /** Campo rejeitado (INVALID_INPUT) ou lado bloqueado (`debit`/`credit`, ACCOUNT_BLOCKED) e a regra violada; nunca o valor. */
   readonly field?: string;
   readonly expectation?: string;
   /** Código técnico em allowlist (ex.: SQLSTATE), sem mensagem do driver. */

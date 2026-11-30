@@ -35,6 +35,7 @@ const AFTER = [
   '20261208000000_ledger_entry_statement_index',
   '20261209000000_workspace_preparation',
   '20261210000000_pix_key',
+  '20261211000000_pix_payment',
 ];
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -142,6 +143,7 @@ describe('migração aditiva sobre dados existentes', () => {
     expect(await db.accountStatusChange.count()).toBe(0);
     expect(await db.educationalCredit.count()).toBe(0);
     expect(await db.pixKey.count()).toBe(0);
+    expect(await db.pixPayment.count()).toBe(0);
 
     // Estorno e reconciliação pelo usuário de execução, com as concessões da migração nova.
     runtime = new PrismaService({ databaseUrl: appUpgradeUrl });

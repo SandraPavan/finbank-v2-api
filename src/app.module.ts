@@ -14,6 +14,7 @@ import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PaymentExecutionModule } from './payment-execution/payment-execution.module.js';
 import { PersistenceModule } from './persistence/persistence.module.js';
 import { PixKeyModule } from './pix-key/pix-key.module.js';
+import { PixPaymentModule } from './pix-payment/pix-payment.module.js';
 import { ReconciliationModule } from './reconciliation/reconciliation.module.js';
 import { SimulationClockModule } from './simulation-clock/simulation-clock.module.js';
 
@@ -37,6 +38,7 @@ export class AppModule {
         OnboardingModule.forRoot(authentication, config),
         PaymentExecutionModule,
         PixKeyModule,
+        PixPaymentModule,
         ReconciliationModule,
         SimulationClockModule,
         PersistenceModule.forRoot({ databaseUrl: config.databaseUrl }),

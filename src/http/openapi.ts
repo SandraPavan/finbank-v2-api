@@ -1,6 +1,7 @@
 import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, PAGE_MAX_OFFSET } from './page.js';
 import { PROBLEMS, type ProblemCode } from './problem.js';
 import { MAX_ACTIVE_KEYS, PIX_KEY_TYPES } from '../pix-key/domain/pix-key.js';
+import { PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
 
 // Contrato de /api/v1, escrito à mão e conferido por testes contra as rotas e respostas reais.
@@ -104,6 +105,17 @@ const fields = (properties: Record<string, unknown>) => ({
   required: Object.keys(properties),
   properties,
 });
+
+const PIX_PAYMENT_REQUEST = {
+  keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
+  key: { type: 'string', description: 'CPF com ou sem máscara, celular com ou sem +55, e-mail ou chave aleatória' },
+  amount: { type: 'string', pattern: '^[0-9]{1,13}\\.[0-9]{2}$', description: 'Reais com duas casas, maior que zero' },
+};
+
+const PIX_RECIPIENT = {
+  name: { type: 'string', description: 'Nome do cadastro aprovado ou, sem ele, o e-mail mascarado' },
+  document: { type: ['string', 'null'], description: 'CPF mascarado (***.982.247-**) ou null' },
+};
 
 const PIX_KEY_FIELDS = {
   id: { type: 'string', format: 'uuid' },
@@ -594,6 +606,45 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/pix/payments/preview': {
+      post: {
+        operationId: 'previewPixPayment',
+        summary: 'Prévia do PIX por chave: resolve o destinatário no workspace, sem movimentar saldo nem gravar nada',
+        security: SESSION_SECURITY,
+        parameters: CSRF_PARAMETER,
+        requestBody: { required: true, content: json('PixPaymentPreviewRequest') },
+        responses: {
+          200: { description: 'Destinatário para revisão e referência da chave', headers: CORRELATION, content: json('PixPaymentPreview') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'PIX_KEY_NOT_FOUND', 'ACCOUNT_BLOCKED', 'PIX_SELF_TRANSFER_NOT_ALLOWED'),
+        },
+      },
+    },
+    '/api/v1/pix/payments': {
+      post: {
+        operationId: 'confirmPixPayment',
+        summary: 'Confirma o PIX por chave pelo PaymentExecution; o resultado (concluído ou recusado) fica gravado e a mesma chave o devolve',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, ...CSRF_PARAMETER],
+        requestBody: { required: true, content: json('PixPaymentConfirmation') },
+        responses: {
+          201: { description: 'Intenção gravada: COMPLETED com a transferência executada, ou REJECTED com o motivo e sem lançamento', headers: CORRELATION, content: json('PixPayment') },
+          200: { description: 'Repetição da mesma chave e do mesmo conteúdo: a intenção original', headers: CORRELATION, content: json('PixPayment') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'IDEMPOTENCY_CONFLICT'),
+        },
+      },
+    },
+    '/api/v1/pix/payments/{paymentId}': {
+      get: {
+        operationId: 'getOwnPixPayment',
+        summary: 'Intenção de pagamento do próprio pagador, para recuperar o resultado depois de uma resposta perdida',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/PaymentId' }],
+        responses: {
+          200: { description: 'Intenção', headers: CORRELATION, content: json('PixPayment') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
     '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys': {
       get: {
         operationId: 'listCustomerPixKeys',
@@ -665,6 +716,13 @@ export const OPENAPI_DOCUMENT = {
         in: 'query',
         required: false,
         schema: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
+      },
+      PaymentId: {
+        name: 'paymentId',
+        in: 'path',
+        required: true,
+        description: 'De outro pagador, inexistente ou malformado: o mesmo 404',
+        schema: { type: 'string', format: 'uuid' },
       },
       PixKeyId: {
         name: 'keyId',
@@ -837,6 +895,26 @@ export const OPENAPI_DOCUMENT = {
             changedAt: { type: 'string', format: 'date-time' },
           }),
         },
+      }),
+      PixPaymentPreviewRequest: fields(PIX_PAYMENT_REQUEST),
+      PixPaymentConfirmation: fields({ ...PIX_PAYMENT_REQUEST, keyRef: { type: 'string', format: 'uuid', description: 'O keyRef da prévia: se a chave agora aponta para outro registro, a intenção é recusada (RECIPIENT_CHANGED)' } }),
+      PixPaymentPreview: fields({
+        keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
+        keyRef: { type: 'string', format: 'uuid' },
+        amount: MONEY,
+        currency: { type: 'string', enum: ['BRL'] },
+        recipient: fields(PIX_RECIPIENT),
+      }),
+      PixPayment: fields({
+        paymentId: { type: 'string', format: 'uuid' },
+        status: { type: 'string', enum: [...PIX_PAYMENT_STATUSES] },
+        rejectionReason: { type: ['string', 'null'], enum: [...REJECTION_REASONS, null] },
+        modality: { type: 'string', enum: ['PIX_KEY'] },
+        keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
+        amount: MONEY,
+        currency: { type: 'string', enum: ['BRL'] },
+        recipient: { anyOf: [fields(PIX_RECIPIENT), { type: 'null' }] },
+        createdAt: { type: 'string', format: 'date-time' },
       }),
       PixKeyRequest: fields({
         type: { type: 'string', enum: [...PIX_KEY_TYPES], description: 'Só o tipo: CPF e telefone vêm da solicitação aprovada, e-mail da identidade, aleatória gerada no servidor' },

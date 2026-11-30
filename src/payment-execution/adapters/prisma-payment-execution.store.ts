@@ -12,7 +12,7 @@ import type {
   StoredOperation,
   WorkspaceStatus,
 } from '../application/payment-execution.store.js';
-import { creditInTransaction, type ExecutionResult } from '../application/payment-execution.service.js';
+import { creditInTransaction, type ExecutionResult, transferInTransaction } from '../application/payment-execution.service.js';
 import { PaymentExecutionError } from '../domain/errors.js';
 import type { AccountKind, LedgerEntryDraft } from '../domain/transfer.js';
 
@@ -214,6 +214,19 @@ export async function ensureContraAccount(tx: Pick<Prisma.TransactionClient, '$e
 export async function creditWithin(tx: Tx, raw: unknown): Promise<ExecutionResult> {
   try {
     return await creditInTransaction(new PrismaPaymentExecutionTransaction(tx), raw);
+  } catch (error) {
+    throw translate(error, 'ACCOUNT_NOT_FOUND');
+  }
+}
+
+/**
+ * Transferência na transação de quem chama, pela mesma lógica do PaymentExecution.
+ * A operação é registrada antes das conferências: quem chama desfaz o que esta chamada gravou em caso de erro
+ * (a transação inteira ou um ponto de salvamento anterior a ela).
+ */
+export async function transferWithin(tx: Tx, raw: unknown): Promise<ExecutionResult> {
+  try {
+    return await transferInTransaction(new PrismaPaymentExecutionTransaction(tx), raw);
   } catch (error) {
     throw translate(error, 'ACCOUNT_NOT_FOUND');
   }

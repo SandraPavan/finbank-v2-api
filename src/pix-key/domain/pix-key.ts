@@ -1,6 +1,7 @@
 // Chaves PIX do cliente: tipos, valor canônico vindo do cadastro, ciclo de vida e pedido de cadastro.
 // O valor nunca vem do cliente; a chave aleatória é gerada no servidor.
 import { createHash } from 'node:crypto';
+import { normalizeEmail } from '../../identity/domain/email.js';
 
 export const PIX_KEY_TYPES = ['CPF', 'EMAIL', 'PHONE', 'RANDOM'] as const;
 export type PixKeyType = (typeof PIX_KEY_TYPES)[number];
@@ -92,4 +93,60 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 /** Chave aleatória: UUID v4 canônico, em minúsculas. */
 export function isRandomKey(value: string): boolean {
   return UUID_V4.test(value);
+}
+
+const CPF_INPUT = /^(\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/;
+
+function cpfDigitsValid(cpf: string): boolean {
+  if (/^(\d)\1{10}$/.test(cpf)) {
+    return false;
+  }
+  const digits = [...cpf].map(Number);
+  const check = (length: number): number => {
+    const rest = (digits.slice(0, length).reduce((total, digit, i) => total + digit * (length + 1 - i), 0) * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return check(9) === digits[9] && check(10) === digits[10];
+}
+
+/**
+ * Chave digitada por quem paga, na forma canônica guardada no cadastro; null se não é uma chave válida do tipo.
+ * CPF com ou sem máscara; celular com ou sem +55, espaços, parênteses e hífen; e-mail normalizado; aleatória em minúsculas.
+ */
+export function normalizeKeyInput(type: PixKeyType, raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 254) {
+    return null;
+  }
+  switch (type) {
+    case 'CPF': {
+      if (!CPF_INPUT.test(raw)) {
+        return null;
+      }
+      const cpf = raw.replace(/[.-]/g, '');
+      return cpfDigitsValid(cpf) ? cpf : null;
+    }
+    case 'PHONE': {
+      if (!/^\+?[\d ()-]{10,20}$/.test(raw)) {
+        return null;
+      }
+      let digits = raw.replace(/[ ()-]/g, '');
+      if (digits.startsWith('+')) {
+        if (!digits.startsWith('+55')) {
+          return null;
+        }
+        digits = digits.slice(3);
+      }
+      return MOBILE.test(digits) ? `+55${digits}` : null;
+    }
+    case 'EMAIL':
+      try {
+        return normalizeEmail(raw);
+      } catch {
+        return null;
+      }
+    case 'RANDOM': {
+      const value = raw.toLowerCase();
+      return isRandomKey(value) ? value : null;
+    }
+  }
 }

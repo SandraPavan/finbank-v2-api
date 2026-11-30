@@ -196,7 +196,7 @@ describe('arquitetura da autorização', () => {
     }
   });
 
-  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação e das chaves PIX', () => {
+  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves e dos pagamentos PIX', () => {
     const users = files.filter((f) => !f.path.startsWith('access/') && imports(f.text).some((s) => /\/access\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'administration/http/facilitator-customers.controller.ts',
@@ -209,6 +209,7 @@ describe('arquitetura da autorização', () => {
       'onboarding/http/onboarding.controller.ts',
       'pix-key/http/facilitator-pix-key.controller.ts',
       'pix-key/http/pix-key.controller.ts',
+      'pix-payment/http/pix-payment.controller.ts',
       'simulation-clock/http/simulation-clock.controller.ts',
       'workspace-preparation/http/workspace-preparation.controller.ts',
     ]);
@@ -415,19 +416,20 @@ describe('arquitetura do onboarding', () => {
 });
 
 describe('abertura de conta do cliente', () => {
-  it('fora do próprio módulo, só abertura de conta, mudança de estado, contrapartida e crédito do PaymentExecution são usados', () => {
+  it('fora do próprio módulo, só abertura de conta, mudança de estado, contrapartida, crédito e transferência do PaymentExecution são usados', () => {
     const users = files.filter((f) => !f.path.startsWith('payment-execution/') && imports(f.text).some((s) => /payment-execution\/adapters/.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'bank-account/adapters/prisma-account-statement.reader.ts',
       'bank-account/adapters/prisma-bank-account.store.ts',
       'bank-account/adapters/prisma-educational-credit.store.ts',
       'onboarding/adapters/prisma-onboarding.store.ts',
+      'pix-payment/adapters/prisma-pix-payment.store.ts',
       'workspace-preparation/adapters/prisma-workspace-preparation.store.ts',
     ]);
     const uses = users.flatMap((f) => [...f.text.matchAll(/import \{([^}]+)\} from '[^']*payment-execution\/adapters[^']*'/g)].map((m) => m[1]?.trim()));
     expect(uses.flatMap((u) => (u ?? '').split(',').map((x) => x.trim())).sort()).toEqual([
       'changeAccountStatus', 'creditWithin', 'creditWithin', 'ensureContraAccount', 'ensureContraAccount', 'openCustomerAccount', 'openCustomerAccount',
-      'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount',
+      'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount', 'transferWithin',
     ]);
   });
 });
@@ -465,7 +467,7 @@ describe('arquitetura das chaves PIX', () => {
     for (const file of inner) {
       for (const spec of imports(file.text)) {
         // Mesma camada, domínio do módulo, o tipo de acesso confirmado e o hash do Node para a impressão digital do pedido.
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^node:crypto$/);
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/(workspace-access|email)\.js$|^node:crypto$/);
       }
     }
   });
@@ -479,8 +481,40 @@ describe('arquitetura das chaves PIX', () => {
 
   it('só a raiz compõe o módulo; o contrato HTTP lê apenas as constantes do domínio', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-key/') && imports(f.text).some((s) => /\/pix-key\//.test(s)));
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts', 'pix-payment/application/pix-payment.service.ts', 'pix-payment/domain/pix-payment.ts']);
+    // Fora da raiz, só o domínio das chaves (tipos e normalização).
+    for (const user of users.filter((f) => f.path !== 'app.module.ts')) {
+      expect(imports(user.text).filter((s) => s.includes('pix-key')), user.path).toEqual([user.path.startsWith('http/') ? '../pix-key/domain/pix-key.js' : '../../pix-key/domain/pix-key.js']);
+    }
+  });
+});
+
+describe('arquitetura do pagamento PIX', () => {
+  const module = files.filter((f) => f.path.startsWith('pix-payment/'));
+
+  it('domínio e aplicação não importam NestJS, Prisma, HTTP nem adaptadores', () => {
+    const inner = module.filter((f) => /^pix-payment\/(domain|application)\//.test(f.path));
+    expect(inner.length).toBeGreaterThan(1);
+    for (const file of inner) {
+      for (const spec of imports(file.text)) {
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^node:crypto$/);
+      }
+    }
+  });
+
+  it('movimenta só pelo PaymentExecution (transferWithin), sem escrever saldo, operação ou ledger, e sem logs', () => {
+    for (const file of module) {
+      expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
+      expect(file.text, file.path).not.toMatch(/console\.|Logger|balance_cents|balanceCents/);
+    }
+    const adapter = module.find((f) => f.path === 'pix-payment/adapters/prisma-pix-payment.store.ts');
+    const fromCore = imports(adapter?.text ?? '').filter((s) => s.includes('payment-execution'));
+    expect(fromCore.sort()).toEqual(['../../payment-execution/adapters/prisma-payment-execution.store.js', '../../payment-execution/domain/errors.js']);
+    expect(adapter?.text).toMatch(/import \{ transferWithin \} from '\.\.\/\.\.\/payment-execution\/adapters\/prisma-payment-execution\.store\.js'/);
+  });
+
+  it('só a raiz compõe o módulo; o contrato HTTP lê apenas as constantes do domínio', () => {
+    const users = files.filter((f) => !f.path.startsWith('pix-payment/') && imports(f.text).some((s) => /\/pix-payment\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts']);
-    const openapi = files.find((f) => f.path === 'http/openapi.ts');
-    expect(imports(openapi?.text ?? '').filter((s) => s.includes('pix-key'))).toEqual(['../pix-key/domain/pix-key.js']);
   });
 });

@@ -53,6 +53,8 @@ describe('migrações Prisma em banco descartável', () => {
         'enum PaymentModality',
         'enum PixKeyStatus',
         'enum PixKeyType',
+        'enum PixPaymentRejection',
+        'enum PixPaymentStatus',
         'enum SessionScope',
         'enum WorkspaceModality',
         'enum WorkspaceStatus',
@@ -69,6 +71,7 @@ describe('migrações Prisma em banco descartável', () => {
         'model PasswordCredential',
         'model PaymentOperation',
         'model PixKey',
+        'model PixPayment',
         'model SimulationClockRevision',
         'model TemporaryCredential',
         'model UserIdentity',
@@ -108,6 +111,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261208000000_ledger_entry_statement_index', finished: true },
       { migration_name: '20261209000000_workspace_preparation', finished: true },
       { migration_name: '20261210000000_pix_key', finished: true },
+      { migration_name: '20261211000000_pix_payment', finished: true },
     ]);
   });
 
@@ -116,7 +120,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(22);
+    expect(rows[0]?.total).toBe(23);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -150,6 +154,7 @@ describe('migrações Prisma em banco descartável', () => {
       'password_credential',
       'payment_operation',
       'pix_key',
+      'pix_payment',
       'simulation_clock_revision',
       'temporary_credential',
       'user_identity',
@@ -198,6 +203,7 @@ describe('migrações Prisma em banco descartável', () => {
       'payment_operation_modality_transfer',
       'payment_operation_reversal_link',
       'pix_key_shape',
+      'pix_payment_shape',
       'simulation_clock_revision_date_range',
       'simulation_clock_revision_number',
       'temporary_credential_expiry',
@@ -249,6 +255,9 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'pix_key_active_limit', deferred: false },
       { tgname: 'pix_key_lifecycle', deferred: false },
       { tgname: 'pix_key_no_truncate', deferred: false },
+      { tgname: 'pix_payment_immutable', deferred: false },
+      { tgname: 'pix_payment_matches_operation', deferred: false },
+      { tgname: 'pix_payment_no_truncate', deferred: false },
       { tgname: 'simulation_clock_revision_immutable', deferred: false },
       { tgname: 'simulation_clock_revision_no_truncate', deferred: false },
       { tgname: 'temporary_credential_facilitator', deferred: false },
