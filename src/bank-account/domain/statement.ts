@@ -1,5 +1,8 @@
 // Extrato da conta: consulta paginada por cursor e apresentação dos lançamentos. Puro: sem relógio, rede ou logs.
+import { type CalendarPeriod, InvalidPeriodError, parseCalendarPeriod } from '../../simulation-clock/domain/calendar-period.js';
 import { formatAmount } from './educational-credit.js';
+
+export type { CalendarPeriod };
 
 export const STATEMENT_DEFAULT_LIMIT = 20;
 export const STATEMENT_MAX_LIMIT = 100;
@@ -21,6 +24,8 @@ export interface StatementPosition {
 export interface StatementQuery {
   readonly limit: number;
   readonly after: StatementPosition | null;
+  /** Período de calendário (D11); o cursor continua só posicionando dentro do conjunto filtrado. */
+  readonly period: CalendarPeriod;
 }
 
 export type StatementType = 'EDUCATIONAL_CREDIT' | 'TRANSFER' | 'REVERSAL';
@@ -83,9 +88,9 @@ export function decodeCursor(raw: string): StatementPosition | null {
   return { occurredAt: new Date(millis), entryId: match[2] ?? '' };
 }
 
-/** `limit` e `cursor` estritos: sem coerção, repetição ou parâmetro desconhecido. */
+/** `limit`, `cursor`, `from` e `to` estritos: sem coerção, repetição ou parâmetro desconhecido. */
 export function parseStatementQuery(query: Readonly<Record<string, unknown>>): StatementQuery {
-  const unknown = Object.keys(query).filter((name) => name !== 'limit' && name !== 'cursor');
+  const unknown = Object.keys(query).filter((name) => !['limit', 'cursor', 'from', 'to'].includes(name));
   if (unknown.length > 0) {
     throw new InvalidStatementQueryError([]);
   }
@@ -106,7 +111,16 @@ export function parseStatementQuery(query: Readonly<Record<string, unknown>>): S
       throw new InvalidStatementQueryError(['cursor']);
     }
   }
-  return { limit, after };
+  let period: CalendarPeriod;
+  try {
+    period = parseCalendarPeriod(query);
+  } catch (error) {
+    if (error instanceof InvalidPeriodError) {
+      throw new InvalidStatementQueryError(error.fields);
+    }
+    throw error;
+  }
+  return { limit, after, period };
 }
 
 /** Lançamento para apresentação: direção pelo sinal e valor sempre positivo, sem perda de precisão. */

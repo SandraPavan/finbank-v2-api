@@ -1,7 +1,7 @@
 // Consulta da conta, do saldo e do extrato: o cliente vê a própria conta; o facilitador vinculado, a de um cliente do workspace.
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import type { BankAccountStatus } from '../domain/account-status.js';
-import { encodeCursor, type LedgerLine, parseStatementQuery, type StatementItem, type StatementPosition, toStatementItem } from '../domain/statement.js';
+import { type CalendarPeriod, encodeCursor, type LedgerLine, parseStatementQuery, type StatementItem, type StatementPosition, toStatementItem } from '../domain/statement.js';
 import { BankAccountError, formatBalance, parseCustomerId } from './bank-account.service.js';
 
 export interface OwnAccountView {
@@ -25,7 +25,7 @@ export interface AccountStatementReader {
   /** Conta comum do cliente no workspace; null se ele não tem conta neste workspace. */
   account(workspaceId: string, customerId: string): Promise<{ accountId: string; status: BankAccountStatus; balance: bigint } | null>;
   /** Até `limit` lançamentos da conta, do mais recente ao mais antigo, depois da posição informada. */
-  entries(workspaceId: string, accountId: string, limit: number, after: StatementPosition | null): Promise<readonly LedgerLine[]>;
+  entries(workspaceId: string, accountId: string, limit: number, after: StatementPosition | null, period: CalendarPeriod): Promise<readonly LedgerLine[]>;
 }
 
 export class AccountStatementService {
@@ -46,10 +46,10 @@ export class AccountStatementService {
   }
 
   private async statement(workspaceId: string, customerId: string, query: Readonly<Record<string, unknown>>): Promise<StatementPage> {
-    const { limit, after } = parseStatementQuery(query);
+    const { limit, after, period } = parseStatementQuery(query);
     const { accountId } = await this.find(workspaceId, customerId);
     // Um a mais revela se há continuação.
-    const lines = await this.reader.entries(workspaceId, accountId, limit + 1, after);
+    const lines = await this.reader.entries(workspaceId, accountId, limit + 1, after, period);
     const page = lines.slice(0, limit);
     const last = page.at(-1);
     return Object.freeze({

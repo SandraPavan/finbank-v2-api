@@ -2,7 +2,11 @@
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import type { PixKeyType } from '../../pix-key/domain/pix-key.js';
 import {
+  type CalendarPeriod,
   type ConfirmationRequest,
+  encodeHistoryCursor,
+  type HistoryPosition,
+  parseHistoryQuery,
   formatAmount,
   type PaymentRequest,
   paymentFingerprint,
@@ -60,6 +64,8 @@ export interface PixPaymentStore {
    */
   confirm(access: WorkspaceAccess, input: ConfirmInput, correlationId: string): Promise<ConfirmResult>;
   find(workspaceId: string, payerId: string, paymentId: string): Promise<StoredPayment | null>;
+  /** Intenções do pagador, da mais recente para a mais antiga (desempate pelo id), estritamente depois de `after`. */
+  history(workspaceId: string, payerId: string, limit: number, after: HistoryPosition | null, status: PixPaymentStatus | null, period: CalendarPeriod): Promise<readonly StoredPayment[]>;
 }
 
 export interface PreviewView {
@@ -147,6 +153,19 @@ export class PixPaymentService {
       case 'CONFLICT':
         throw new PixPaymentError('IDEMPOTENCY_CONFLICT');
     }
+  }
+
+  /** Histórico do próprio pagador (HIST-001 a 006): concluídas e recusadas, com filtros e cursor. */
+  async history(access: WorkspaceAccess, query: Readonly<Record<string, unknown>>): Promise<{ items: readonly PaymentView[]; nextCursor: string | null }> {
+    const { limit, after, status, period } = parseHistoryQuery(query);
+    // Um a mais revela se há continuação.
+    const rows = await this.store.history(access.workspaceId, access.identityId, limit + 1, after, status, period);
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return Object.freeze({
+      items: page.map(view),
+      nextCursor: rows.length > limit && last !== undefined ? encodeHistoryCursor({ createdAt: last.createdAt, paymentId: last.id }) : null,
+    });
   }
 
   async find(access: WorkspaceAccess, rawPaymentId: unknown): Promise<PaymentView> {

@@ -357,6 +357,10 @@ Somente leitura: o saldo é o materializado e o extrato são os lançamentos do 
 - **Item:** `entryId`, `operationId`, `type` (`EDUCATIONAL_CREDIT`, `TRANSFER`, `REVERSAL`), `modality` (ou `null`), `direction` (`CREDIT`/`DEBIT`), `amount` (texto decimal, sempre positivo), `status: "COMPLETED"`, `reversesOperationId` (ou `null`) e `occurredAt` (instante real do lançamento). A contrapartida e as contas de terceiros nunca aparecem.
 - **Paginação por cursor:** do mais recente ao mais antigo, com desempate pelo identificador do lançamento; `limit` de 1 a 100 (padrão 20); `cursor` é opaco (o `nextCursor` da página anterior, `null` na última). A consulta é sempre restrita à conta da sessão ou do vínculo: um cursor de outra conta só posiciona. Lançamentos novos durante a navegação não repetem nem pulam itens já listados. Parâmetro desconhecido, repetido ou fora do formato: 400.
 - Conta bloqueada e workspace arquivado continuam legíveis; cliente sem conta 404; sessão restrita 403 `PASSWORD_CHANGE_REQUIRED`. Leituras não geram auditoria.
+- **Período (DEV-041):** `from` e `to` (`AAAA-MM-DD`), opcionais e inclusivos, nas duas rotas de extrato e no histórico PIX.
+  - **Base:** o **instante real** do lançamento ou da intenção, no fuso `America/Sao_Paulo`, convertido no PostgreSQL. A data simulada da turma não entra, porque os registros não a guardam.
+  - **Recusas (400):** data inválida, início depois do fim e intervalo acima de 366 dias.
+  - **Combinação:** o período se combina com o cursor.
 - **Migração `20261208000000_ledger_entry_statement_index`:** aditiva (índice do extrato).
 
 ## Chaves PIX (DEV-038)
@@ -441,6 +445,11 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
   - **Chave do núcleo:** SHA-256 de `pix-payment|pagador|chave`.
   - **Falha técnica:** não grava nada; repetir com a mesma chave executa uma vez.
 - **Extrato:** pagador e recebedor veem `TRANSFER` com `PIX_KEY` pelas rotas da DEV-032; recusas não entram no extrato.
+- **Histórico (DEV-041):** `GET /api/v1/pix/payments?limit=20&cursor=&status=&from=&to=` devolve `{ items, nextCursor }` com as intenções do próprio pagador, concluídas e recusadas.
+  - **Ordem e itens:** da mais recente para a mais antiga, com desempate pelo id; cada item no formato da consulta por id.
+  - **Paginação:** `limit` de 1 a 100 (padrão 20); cursor opaco, que só posiciona dentro do conjunto do pagador e do filtro.
+  - **Status:** `COMPLETED` ou `REJECTED`.
+  - **Pagamentos recebidos:** aparecem no extrato, não no histórico.
 - **Sigilo:** nada de chave, CPF, e-mail ou nome na auditoria, nos logs ou nos erros.
 - **Migração `20261211000000_pix_payment`:** aditiva (tabela `pix_payment` e índice único `(workspace_id, id)` em `pix_key`).
 

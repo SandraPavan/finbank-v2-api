@@ -618,5 +618,6 @@ model PixPayment {
 
   @@unique([workspaceId, payerIdentityId, idempotencyKey])
   @@index([payerIdentityId, createdAt])
+  @@index([workspaceId, payerIdentityId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("pix_payment")
 }

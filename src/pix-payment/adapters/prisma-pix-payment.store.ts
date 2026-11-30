@@ -8,7 +8,8 @@ import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import { PIX_KEY_TYPES } from '../../pix-key/domain/pix-key.js';
 import type { ConfirmInput, ConfirmResult, PixPaymentStore, PreviewResult, RecipientData, StoredPayment } from '../application/pix-payment.service.js';
-import { type PaymentRequest, PIX_PAYMENT_STATUSES, REJECTION_REASONS, type RejectionReason } from '../domain/pix-payment.js';
+import { periodCondition } from '../../persistence/calendar-period-sql.js';
+import { type CalendarPeriod, type HistoryPosition, type PaymentRequest, PIX_PAYMENT_STATUSES, type PixPaymentStatus, REJECTION_REASONS, type RejectionReason } from '../domain/pix-payment.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -206,6 +207,18 @@ export class PrismaPixPaymentStore implements PixPaymentStore {
     return this.guard(async () => {
       const [row] = await this.client.$queryRaw<PaymentRow[]>(paymentQuery(workspaceId, payerId, Prisma.sql`p."id" = ${paymentId}::uuid`));
       return row === undefined ? null : toPayment(row);
+    });
+  }
+
+  history(workspaceId: string, payerId: string, limit: number, after: HistoryPosition | null, status: PixPaymentStatus | null, period: CalendarPeriod): Promise<readonly StoredPayment[]> {
+    return this.guard(async () => {
+      const continuation = after === null ? Prisma.empty : Prisma.sql`AND (p."created_at", p."id") < (${after.createdAt}::timestamptz, ${after.paymentId}::uuid)`;
+      const byStatus = status === null ? Prisma.empty : Prisma.sql`AND p."status" = ${status}::"pix_payment_status"`;
+      const condition = Prisma.sql`TRUE ${byStatus} ${periodCondition(Prisma.sql`p."created_at"`, period)} ${continuation}`;
+      const rows = await this.client.$queryRaw<PaymentRow[]>(
+        Prisma.sql`${paymentQuery(workspaceId, payerId, condition)} ORDER BY p."created_at" DESC, p."id" DESC LIMIT ${limit}`,
+      );
+      return rows.map(toPayment);
     });
   }
 

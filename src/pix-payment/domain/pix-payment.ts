@@ -2,6 +2,9 @@
 // O dinheiro vem como texto decimal com duas casas e vira centavos inteiros, sem arredondar.
 import { createHash } from 'node:crypto';
 import { normalizeKeyInput, PIX_KEY_TYPES, type PixKeyType } from '../../pix-key/domain/pix-key.js';
+import { type CalendarPeriod, InvalidPeriodError, parseCalendarPeriod } from '../../simulation-clock/domain/calendar-period.js';
+
+export type { CalendarPeriod };
 
 export const PIX_PAYMENT_STATUSES = ['COMPLETED', 'REJECTED'] as const;
 export type PixPaymentStatus = (typeof PIX_PAYMENT_STATUSES)[number];
@@ -134,4 +137,82 @@ export function presentRecipient(data: { name: string | null; cpf: string | null
     return Object.freeze({ name: data.name, document: maskCpf(data.cpf) });
   }
   return Object.freeze({ name: maskEmail(data.email), document: null });
+}
+
+export const HISTORY_DEFAULT_LIMIT = 20;
+export const HISTORY_MAX_LIMIT = 100;
+
+/** Posição de continuação do histórico: a última intenção já entregue. */
+export interface HistoryPosition {
+  readonly createdAt: Date;
+  readonly paymentId: string;
+}
+
+export interface HistoryQuery {
+  readonly limit: number;
+  readonly after: HistoryPosition | null;
+  readonly status: PixPaymentStatus | null;
+  readonly period: CalendarPeriod;
+}
+
+const LIMIT = /^(0|[1-9][0-9]{0,2})$/;
+// Opaco para o cliente: versão, instante em milissegundos e identificador da intenção.
+const HISTORY_CURSOR = /^p1\.(0|[1-9][0-9]{0,15})\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const MAX_MILLIS = 8_640_000_000_000_000;
+
+export function encodeHistoryCursor(position: HistoryPosition): string {
+  return `p1.${position.createdAt.getTime()}.${position.paymentId}`;
+}
+
+export function decodeHistoryCursor(raw: string): HistoryPosition | null {
+  const match = HISTORY_CURSOR.exec(raw);
+  const millis = match === null ? NaN : Number(match[1]);
+  if (match === null || !Number.isSafeInteger(millis) || millis > MAX_MILLIS) {
+    return null;
+  }
+  return { createdAt: new Date(millis), paymentId: match[2] ?? '' };
+}
+
+/** `limit`, `cursor`, `status`, `from` e `to` estritos: sem coerção, repetição ou parâmetro desconhecido. */
+export function parseHistoryQuery(query: Readonly<Record<string, unknown>>): HistoryQuery {
+  if (Object.keys(query).some((name) => !['limit', 'cursor', 'status', 'from', 'to'].includes(name))) {
+    throw new InvalidPixPaymentRequestError([]);
+  }
+  const wrong: string[] = [];
+  let limit = HISTORY_DEFAULT_LIMIT;
+  const rawLimit = query['limit'];
+  if (rawLimit !== undefined) {
+    const value = typeof rawLimit === 'string' && LIMIT.test(rawLimit) ? Number(rawLimit) : NaN;
+    if (value >= 1 && value <= HISTORY_MAX_LIMIT) {
+      limit = value;
+    } else {
+      wrong.push('limit');
+    }
+  }
+  let after: HistoryPosition | null = null;
+  const rawCursor = query['cursor'];
+  if (rawCursor !== undefined) {
+    after = typeof rawCursor === 'string' ? decodeHistoryCursor(rawCursor) : null;
+    if (after === null) {
+      wrong.push('cursor');
+    }
+  }
+  const rawStatus = query['status'];
+  const status = rawStatus === undefined ? null : (PIX_PAYMENT_STATUSES.find((known) => known === rawStatus) ?? null);
+  if (rawStatus !== undefined && status === null) {
+    wrong.push('status');
+  }
+  let period: CalendarPeriod = { from: null, to: null };
+  try {
+    period = parseCalendarPeriod(query);
+  } catch (error) {
+    if (!(error instanceof InvalidPeriodError)) {
+      throw error;
+    }
+    wrong.push(...error.fields);
+  }
+  if (wrong.length > 0) {
+    throw new InvalidPixPaymentRequestError(wrong.sort());
+  }
+  return Object.freeze({ limit, after, status, period });
 }

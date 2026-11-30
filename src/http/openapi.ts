@@ -1,7 +1,8 @@
 import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, PAGE_MAX_OFFSET } from './page.js';
 import { PROBLEMS, type ProblemCode } from './problem.js';
 import { MAX_ACTIVE_KEYS, PIX_KEY_TYPES } from '../pix-key/domain/pix-key.js';
-import { PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
+import { HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
+import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
 
 // Contrato de /api/v1, escrito à mão e conferido por testes contra as rotas e respostas reais.
@@ -507,6 +508,8 @@ export const OPENAPI_DOCUMENT = {
           { $ref: '#/components/parameters/CustomerId' },
           { $ref: '#/components/parameters/StatementLimit' },
           { $ref: '#/components/parameters/StatementCursor' },
+          { $ref: '#/components/parameters/PeriodFrom' },
+          { $ref: '#/components/parameters/PeriodTo' },
         ],
         responses: {
           200: { description: 'Página do extrato', headers: CORRELATION, content: json('Statement') },
@@ -551,7 +554,9 @@ export const OPENAPI_DOCUMENT = {
         operationId: 'getOwnStatement',
         summary: 'Extrato do próprio cliente: lançamentos concluídos, do mais recente ao mais antigo',
         security: SESSION_SECURITY,
-        parameters: [{ $ref: '#/components/parameters/StatementLimit' }, { $ref: '#/components/parameters/StatementCursor' }],
+        parameters: [{ $ref: '#/components/parameters/StatementLimit' }, { $ref: '#/components/parameters/StatementCursor' },
+          { $ref: '#/components/parameters/PeriodFrom' },
+          { $ref: '#/components/parameters/PeriodTo' }],
         responses: {
           200: { description: 'Página do extrato', headers: CORRELATION, content: json('Statement') },
           ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
@@ -620,6 +625,22 @@ export const OPENAPI_DOCUMENT = {
       },
     },
     '/api/v1/pix/payments': {
+      get: {
+        operationId: 'listOwnPixPayments',
+        summary: 'Histórico do próprio pagador: intenções concluídas e recusadas, da mais recente para a mais antiga, com período, status e cursor',
+        security: SESSION_SECURITY,
+        parameters: [
+          { $ref: '#/components/parameters/HistoryLimit' },
+          { $ref: '#/components/parameters/HistoryCursor' },
+          { $ref: '#/components/parameters/PaymentStatusFilter' },
+          { $ref: '#/components/parameters/PeriodFrom' },
+          { $ref: '#/components/parameters/PeriodTo' },
+        ],
+        responses: {
+          200: { description: 'Página do histórico', headers: CORRELATION, content: json('PixPaymentPage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
       post: {
         operationId: 'confirmPixPayment',
         summary: 'Confirma o PIX por chave pelo PaymentExecution; o resultado (concluído ou recusado) fica gravado e a mesma chave o devolve',
@@ -716,6 +737,39 @@ export const OPENAPI_DOCUMENT = {
         in: 'query',
         required: false,
         schema: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
+      },
+      HistoryLimit: {
+        name: 'limit',
+        in: 'query',
+        required: false,
+        schema: { type: 'integer', minimum: 1, maximum: HISTORY_MAX_LIMIT, default: HISTORY_DEFAULT_LIMIT },
+      },
+      HistoryCursor: {
+        name: 'cursor',
+        in: 'query',
+        required: false,
+        description: 'Opaco: o nextCursor da página anterior',
+        schema: { type: 'string' },
+      },
+      PaymentStatusFilter: {
+        name: 'status',
+        in: 'query',
+        required: false,
+        schema: { type: 'string', enum: [...PIX_PAYMENT_STATUSES] },
+      },
+      PeriodFrom: {
+        name: 'from',
+        in: 'query',
+        required: false,
+        description: `Data inicial inclusiva (YYYY-MM-DD), sobre o instante real no fuso ${CLOCK_TIME_ZONE}; até ${MAX_PERIOD_DAYS} dias com \`to\``,
+        schema: { type: 'string', format: 'date' },
+      },
+      PeriodTo: {
+        name: 'to',
+        in: 'query',
+        required: false,
+        description: `Data final inclusiva (YYYY-MM-DD), sobre o instante real no fuso ${CLOCK_TIME_ZONE}`,
+        schema: { type: 'string', format: 'date' },
       },
       PaymentId: {
         name: 'paymentId',
@@ -904,6 +958,10 @@ export const OPENAPI_DOCUMENT = {
         amount: MONEY,
         currency: { type: 'string', enum: ['BRL'] },
         recipient: fields(PIX_RECIPIENT),
+      }),
+      PixPaymentPage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/PixPayment' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
       }),
       PixPayment: fields({
         paymentId: { type: 'string', format: 'uuid' },

@@ -9,7 +9,10 @@ import {
   type StoredPayment,
 } from '../../../src/pix-payment/application/pix-payment.service.js';
 import {
+  decodeHistoryCursor,
+  encodeHistoryCursor,
   formatAmount,
+  parseHistoryQuery,
   InvalidPixPaymentRequestError,
   maskCpf,
   maskEmail,
@@ -121,6 +124,7 @@ describe('serviço', () => {
     preview: vi.fn<PixPaymentStore['preview']>().mockResolvedValue(preview),
     confirm: vi.fn<PixPaymentStore['confirm']>().mockResolvedValue(confirm),
     find: vi.fn<PixPaymentStore['find']>().mockResolvedValue(stored),
+    history: vi.fn<PixPaymentStore['history']>().mockResolvedValue([]),
   });
 
   it('prévia devolve só o necessário; recusas viram erros distinguíveis', async () => {
@@ -153,5 +157,54 @@ describe('serviço', () => {
     expect(s.find).not.toHaveBeenCalled();
     await service.find(access, PAYMENT);
     expect(s.find).toHaveBeenCalledWith(WS, PAYER, PAYMENT);
+  });
+});
+
+describe('histórico: parâmetros e cursor', () => {
+  it('padrões e valores aceitos', () => {
+    expect(parseHistoryQuery({})).toEqual({ limit: 20, after: null, status: null, period: { from: null, to: null } });
+    const cursor = encodeHistoryCursor({ createdAt: new Date('2026-11-30T12:00:00.000Z'), paymentId: PAYMENT });
+    expect(cursor).toBe(`p1.${Date.parse('2026-11-30T12:00:00.000Z')}.${PAYMENT}`);
+    expect(parseHistoryQuery({ limit: '100', cursor, status: 'REJECTED', from: '2026-11-01', to: '2026-11-30' })).toEqual({
+      limit: 100, after: { createdAt: new Date('2026-11-30T12:00:00.000Z'), paymentId: PAYMENT }, status: 'REJECTED', period: { from: '2026-11-01', to: '2026-11-30' },
+    });
+  });
+
+  it.each<[Record<string, unknown>, string[]]>([
+    [{ limit: '0' }, ['limit']],
+    [{ limit: '101' }, ['limit']],
+    [{ limit: '01' }, ['limit']],
+    [{ cursor: 's1.1.x' }, ['cursor']],
+    [{ status: 'PENDING' }, ['status']],
+    [{ status: ['COMPLETED', 'REJECTED'] }, ['status']],
+    [{ from: '2026-02-30' }, ['from']],
+    [{ from: '2026-12-01', to: '2026-11-30' }, ['from', 'to']],
+    [{ from: '2025-01-01', to: '2026-01-02' }, ['from', 'to']],
+    [{ payerId: PAYER }, []],
+  ])('%j recusado com %j', (query, fields) => {
+    try {
+      parseHistoryQuery(query);
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(InvalidPixPaymentRequestError);
+      expect((error as InvalidPixPaymentRequestError).fields).toEqual(fields);
+    }
+  });
+
+  it('cursor fora do formato ou de instante impossível é recusado', () => {
+    expect(decodeHistoryCursor(`p1.99999999999999999.${PAYMENT}`)).toBeNull();
+    expect(decodeHistoryCursor(`p2.1.${PAYMENT}`)).toBeNull();
+  });
+
+  it('serviço pede um a mais e devolve o cursor só quando há continuação', async () => {
+    const at = (iso: string, id: string): StoredPayment => ({ id, status: 'COMPLETED', rejectionReason: null, keyType: 'CPF', amountCents: 100n, createdAt: new Date(iso), recipient: null });
+    const rows = [at('2026-11-30T12:00:00.000Z', PAYMENT), at('2026-11-30T11:00:00.000Z', KEY_REF), at('2026-11-30T10:00:00.000Z', PAYER)];
+    const fake = { preview: vi.fn<PixPaymentStore['preview']>(), confirm: vi.fn<PixPaymentStore['confirm']>(), find: vi.fn<PixPaymentStore['find']>(), history: vi.fn<PixPaymentStore['history']>().mockResolvedValue(rows) };
+    const page = await new PixPaymentService(fake).history(access, { limit: '2', status: 'COMPLETED', from: '2026-11-30' });
+    expect(fake.history).toHaveBeenCalledWith(WS, PAYER, 3, null, 'COMPLETED', { from: '2026-11-30', to: null });
+    expect(page.items.map((i) => i.paymentId)).toEqual([PAYMENT, KEY_REF]);
+    expect(page.nextCursor).toBe(encodeHistoryCursor({ createdAt: new Date('2026-11-30T11:00:00.000Z'), paymentId: KEY_REF }));
+    fake.history.mockResolvedValue(rows.slice(0, 1));
+    expect((await new PixPaymentService(fake).history(access, {})).nextCursor).toBeNull();
   });
 });

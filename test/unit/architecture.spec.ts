@@ -304,9 +304,10 @@ describe('arquitetura do relógio simulado', () => {
 
   it('o domínio é puro e não lê o relógio real nem o fuso do processo', () => {
     const domain = module.filter((f) => f.path.startsWith('simulation-clock/domain/'));
-    expect(domain.map((f) => f.path)).toEqual(['simulation-clock/domain/business-date.ts']);
+    expect(domain.map((f) => f.path).sort()).toEqual(['simulation-clock/domain/business-date.ts', 'simulation-clock/domain/calendar-period.ts']);
     for (const file of domain) {
-      expect(imports(file.text), file.path).toEqual([]);
+      // O período só valida datas pelo módulo de data de negócio.
+      expect(imports(file.text), file.path).toEqual(file.path.endsWith('calendar-period.ts') ? ['./business-date.js'] : []);
       expect(file.text, file.path).not.toMatch(/new Date|Date\.now|Intl\.|process\.env|console\.|Logger/);
     }
   });
@@ -329,9 +330,15 @@ describe('arquitetura do relógio simulado', () => {
     }
   });
 
-  it('autenticação, sessões e credenciais não dependem do relógio simulado', () => {
+  it('autenticação, sessões e credenciais não dependem do relógio simulado; filtros de consulta usam só o período de calendário', () => {
     const users = files.filter((f) => !f.path.startsWith('simulation-clock/') && imports(f.text).some((s) => /simulation-clock/.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts', 'onboarding/onboarding.module.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual([
+      'app.module.ts', 'bank-account/domain/statement.ts', 'http/openapi.ts', 'onboarding/onboarding.module.ts',
+      'payment-execution/adapters/prisma-account-ledger.reader.ts', 'persistence/calendar-period-sql.ts', 'pix-payment/domain/pix-payment.ts',
+    ]);
+    for (const user of users.filter((f) => /statement|pix-payment|ledger\.reader|calendar-period-sql/.test(f.path))) {
+      expect(imports(user.text).filter((s) => s.includes('simulation-clock')).every((s) => /domain\/(calendar-period|business-date)\.js$/.test(s)), user.path).toBe(true);
+    }
   });
 });
 
@@ -443,7 +450,7 @@ describe('arquitetura da conta do cliente', () => {
     for (const file of inner) {
       for (const spec of imports(file.text)) {
         // Mesma camada (`./x.js` ou `./x.service.js`), domínio do módulo e o tipo de acesso confirmado.
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$/);
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$/);
       }
     }
   });
@@ -497,7 +504,7 @@ describe('arquitetura do pagamento PIX', () => {
     expect(inner.length).toBeGreaterThan(1);
     for (const file of inner) {
       for (const spec of imports(file.text)) {
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^node:crypto$/);
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$|^node:crypto$/);
       }
     }
   });

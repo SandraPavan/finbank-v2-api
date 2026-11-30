@@ -112,6 +112,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261209000000_workspace_preparation', finished: true },
       { migration_name: '20261210000000_pix_key', finished: true },
       { migration_name: '20261211000000_pix_payment', finished: true },
+      { migration_name: '20261212000000_pix_payment_history_index', finished: true },
     ]);
   });
 
@@ -120,7 +121,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(23);
+    expect(rows[0]?.total).toBe(24);
   });
 
   it('migrate status informa banco atualizado', async () => {

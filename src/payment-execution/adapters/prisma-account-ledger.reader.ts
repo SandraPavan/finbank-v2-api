@@ -1,5 +1,7 @@
 // Leitura do saldo materializado e dos lançamentos de uma conta de cliente. Somente SELECT: nada aqui escreve.
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
+import { periodCondition } from '../../persistence/calendar-period-sql.js';
+import type { CalendarPeriod } from '../../simulation-clock/domain/calendar-period.js';
 import type { AccountStatus } from '../application/payment-execution.store.js';
 
 type Reader = Pick<PrismaClient, '$queryRaw'>;
@@ -45,6 +47,7 @@ export async function readAccountEntries(
   accountId: string,
   limit: number,
   after: LedgerPosition | null,
+  period: CalendarPeriod = { from: null, to: null },
 ): Promise<AccountLedgerRow[]> {
   const continuation =
     after === null ? Prisma.empty : Prisma.sql`AND (e."created_at", e."id") < (${after.occurredAt}::timestamptz, ${after.entryId}::uuid)`;
@@ -56,6 +59,7 @@ export async function readAccountEntries(
       JOIN "payment_operation" o ON o."workspace_id" = e."workspace_id" AND o."id" = e."operation_id"
      WHERE e."workspace_id" = ${workspaceId}::uuid AND e."account_id" = ${accountId}::uuid
        ${continuation}
+       ${periodCondition(Prisma.sql`e."created_at"`, period)}
      ORDER BY e."created_at" DESC, e."id" DESC
      LIMIT ${limit}`;
 }

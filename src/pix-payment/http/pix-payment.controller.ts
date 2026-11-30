@@ -63,6 +63,12 @@ export class PixPaymentController {
     return result.payment;
   }
 
+  /** Histórico do próprio pagador: concluídas e recusadas, com período, status e cursor. */
+  @Get()
+  history(@CurrentWorkspace() access: WorkspaceAccess, @Query() query: Record<string, unknown>): Promise<{ items: readonly PaymentView[]; nextCursor: string | null }> {
+    return this.payments.history(access, query);
+  }
+
   @Get(`:${PAYMENT_PARAM}`)
   find(@CurrentWorkspace() access: WorkspaceAccess, @Param(PAYMENT_PARAM) paymentId: string, @Query() query: Record<string, unknown>): Promise<PaymentView> {
     if (Object.keys(query).length > 0) {

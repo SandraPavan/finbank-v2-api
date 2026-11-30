@@ -42,7 +42,10 @@ function refused(work: () => unknown): InvalidStatementQueryError {
 
 describe('consulta do extrato', () => {
   it('padrão 20, máximo 100, sem cursor', () => {
-    expect(parseStatementQuery({})).toEqual({ limit: STATEMENT_DEFAULT_LIMIT, after: null });
+    expect(parseStatementQuery({})).toEqual({ limit: STATEMENT_DEFAULT_LIMIT, after: null, period: { from: null, to: null } });
+    expect(parseStatementQuery({ from: '2026-11-01', to: '2026-11-30' }).period).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(refused(() => parseStatementQuery({ from: '2026-12-01', to: '2026-11-30' })).fields).toEqual(['from', 'to']);
+    expect(refused(() => parseStatementQuery({ to: 'ontem' })).fields).toEqual(['to']);
     expect(parseStatementQuery({ limit: '1' }).limit).toBe(1);
     expect(parseStatementQuery({ limit: '100' }).limit).toBe(STATEMENT_MAX_LIMIT);
   });
@@ -150,8 +153,8 @@ describe('AccountStatementService', () => {
   it('pede um a mais e devolve o cursor do último entregue', async () => {
     const lines = [0, 1, 2].map((i) => line({ entryId: `5555555${i}-5555-4555-8555-555555555555`, occurredAt: new Date(1_000 - i) }));
     const { reader, service } = setup(lines);
-    const page = await service.customerStatement(desk, CUSTOMER, { limit: '2' });
-    expect(reader.entries).toHaveBeenCalledWith(WS, ACCOUNT, 3, null);
+    const page = await service.customerStatement(desk, CUSTOMER, { limit: '2', from: '2026-11-01' });
+    expect(reader.entries).toHaveBeenCalledWith(WS, ACCOUNT, 3, null, { from: '2026-11-01', to: null });
     expect(page.items.map((i) => i.entryId)).toEqual([lines[0]?.entryId, lines[1]?.entryId]);
     expect(page.nextCursor).toBe(`s1.999.${lines[1]?.entryId}`);
   });
@@ -159,7 +162,7 @@ describe('AccountStatementService', () => {
   it('última página: sem cursor; a posição recebida é repassada', async () => {
     const { reader, service } = setup([line()]);
     const page = await service.ownStatement(own, { cursor: `s1.5000.${ENTRY}` });
-    expect(reader.entries).toHaveBeenCalledWith(WS, ACCOUNT, 21, { occurredAt: new Date(5000), entryId: ENTRY });
+    expect(reader.entries).toHaveBeenCalledWith(WS, ACCOUNT, 21, { occurredAt: new Date(5000), entryId: ENTRY }, { from: null, to: null });
     expect(page).toMatchObject({ accountId: ACCOUNT, nextCursor: null });
   });
 });

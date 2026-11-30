@@ -36,6 +36,7 @@ const AFTER = [
   '20261209000000_workspace_preparation',
   '20261210000000_pix_key',
   '20261211000000_pix_payment',
+  '20261212000000_pix_payment_history_index',
 ];
 
 const WS = '11111111-1111-4111-8111-111111111111';
