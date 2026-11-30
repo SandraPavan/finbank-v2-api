@@ -46,6 +46,10 @@ const R_REJECT = '9b000000-0000-4000-8000-000000000003';
 const R_DECIDED = '9b000000-0000-4000-8000-000000000004';
 const R_TAKEN = '9b000000-0000-4000-8000-000000000005';
 const TAKEN_EMAIL = 'ja-usado@contrato.test';
+// Conta do cliente pelo facilitador.
+const WS_ACCOUNT_ARCHIVED = '9a000000-0000-4000-8000-000000000007';
+const CUSTOMER_ARCHIVED = '9c000000-0000-4000-8000-000000000001';
+const REUSED_KEY = 'chave-contrato-repetida-1';
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
 
@@ -122,7 +126,7 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
   }
 
   /** Conta do cliente aberta pelo PaymentExecution, com créditos educacionais reais. */
-  async function customerAccountWithEntries(): Promise<void> {
+  async function customerAccountWithEntries(status: 'ACTIVE' | 'BLOCKED' = 'ACTIVE'): Promise<string> {
     const db = h.db.client;
     let link = await db.customerAccount.findUnique({ where: { identityId: CUSTOMER } });
     if (link === null) {
@@ -132,10 +136,16 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       const opened = await pe.openAccount(WORKSPACE, 'STANDARD');
       link = await db.customerAccount.create({ data: { identityId: CUSTOMER, workspaceId: WORKSPACE, accountId: opened.id } });
     }
+    // Cada estado define a situação da conta: as interações não dependem da ordem.
+    await db.account.update({ where: { id: link.accountId }, data: { status: 'ACTIVE' } });
     const existing = await db.ledgerEntry.count({ where: { accountId: link.accountId } });
     for (let i = existing; i < STATEMENT_ENTRIES; i += 1) {
       await pe.credit({ workspaceId: WORKSPACE, operationKey: `contrato-extrato-${i}`, accountId: link.accountId, amountCents: 100n });
     }
+    if (status === 'BLOCKED') {
+      await db.account.update({ where: { id: link.accountId }, data: { status } });
+    }
+    return link.accountId;
   }
 
   /** Turma vinculada ao facilitador, criada uma vez por execução (banco novo a cada verificação). */
@@ -246,6 +256,47 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       await enter(customer);
     }),
     'sessão de cliente sem conta': state(() => enter(customerWithoutAccount)),
+    'sessão de facilitador com conta do cliente e histórico': state(async () => {
+      const accountId = await customerAccountWithEntries();
+      // Histórico só de inserção: um bloqueio e um desbloqueio, gravados uma vez por execução.
+      if ((await h.db.client.accountStatusChange.count({ where: { accountId } })) === 0) {
+        await h.db.client.accountStatusChange.create({ data: { workspaceId: WORKSPACE, accountId, fromStatus: 'ACTIVE', toStatus: 'BLOCKED', justification: 'Uso fora do combinado', changedBy: FACILITATOR } });
+        await h.db.client.accountStatusChange.create({ data: { workspaceId: WORKSPACE, accountId, fromStatus: 'BLOCKED', toStatus: 'ACTIVE', justification: 'Liberada após conversa', changedBy: FACILITATOR } });
+      }
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com conta do cliente ativa': state(async () => {
+      await customerAccountWithEntries('ACTIVE');
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com conta do cliente bloqueada': state(async () => {
+      await customerAccountWithEntries('BLOCKED');
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com conta em turma arquivada': state(async () => {
+      const db = h.db.client;
+      if ((await db.customerAccount.findUnique({ where: { identityId: CUSTOMER_ARCHIVED } })) === null) {
+        await db.workspace.upsert({ where: { id: WS_ACCOUNT_ARCHIVED }, create: { id: WS_ACCOUNT_ARCHIVED }, update: { status: 'ACTIVE' } });
+        await db.userIdentity.create({ data: { id: CUSTOMER_ARCHIVED, profile: 'CUSTOMER', status: 'ACTIVE', email: 'arquivada@contrato.test', workspaceId: WS_ACCOUNT_ARCHIVED } });
+        const opened = await pe.openAccount(WS_ACCOUNT_ARCHIVED, 'STANDARD');
+        await db.customerAccount.create({ data: { identityId: CUSTOMER_ARCHIVED, workspaceId: WS_ACCOUNT_ARCHIVED, accountId: opened.id } });
+      }
+      // Arquivada depois de a conta existir.
+      await db.workspace.update({ where: { id: WS_ACCOUNT_ARCHIVED }, data: { status: 'ARCHIVED' } });
+      await link(WS_ACCOUNT_ARCHIVED);
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com chave de crédito já usada': state(async () => {
+      await customerAccountWithEntries('ACTIVE');
+      await enter(facilitator);
+      // Crédito real por HTTP com a mesma chave e outro valor; a interação repete a chave com 150.07.
+      const response = await fetch(`${server.url}/api/v1/facilitator/workspaces/${WORKSPACE}/customers/${CUSTOMER}/account/educational-credits`, {
+        method: 'POST',
+        headers: { cookie: context.cookie ?? '', 'x-csrf-token': csrfToken(context.secret), 'content-type': 'application/json', 'idempotency-key': REUSED_KEY },
+        body: JSON.stringify({ amount: '1.00', justification: 'Crédito anterior do contrato' }),
+      });
+      expect([200, 201]).toContain(response.status);
+    }),
     'sessão de facilitador com turma na revisão inicial': state(async () => {
       await linkedWorkspace(WS_POLICY);
       await linkedWorkspace(WS_CLOCK);
