@@ -1,5 +1,6 @@
 // Verificação do contrato da interface web: API real, PostgreSQL real e sessões reais.
 // Cookie e token são segredos de execução: o filtro troca os exemplos do pacto pelos do contexto preparado.
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Verifier } from '@pact-foundation/pact';
@@ -51,6 +52,14 @@ const TAKEN_EMAIL = 'ja-usado@contrato.test';
 const WS_ACCOUNT_ARCHIVED = '9a000000-0000-4000-8000-000000000007';
 const CUSTOMER_ARCHIVED = '9c000000-0000-4000-8000-000000000001';
 const REUSED_KEY = 'chave-contrato-repetida-1';
+// Chaves PIX: clientes próprios para o que não pode ser limpo entre interações (idempotência, cadastro sem solicitação).
+const CONTRACT_CPF = '39053344705';
+const CUSTOMER_REQUEST = '9b000000-0000-4000-8000-000000000101';
+const CUSTOMER_UNREGISTERED = '9c000000-0000-4000-8000-000000000002';
+const CUSTOMER_REPLAY = '9c000000-0000-4000-8000-000000000003';
+const customerUnregistered = { alias: ALIAS, email: 'sem-cadastro@contrato.test' };
+const customerReplay = { alias: ALIAS, email: 'repeticao@contrato.test' };
+const REUSED_PIX_KEY = 'chave-contrato-pix-repetida';
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
 
@@ -175,6 +184,41 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
         passwordHash: hash, businessDate: new Date('2026-11-29'), clockRevision: 0, ...(status === 'PENDING' ? {} : { decidedAt: new Date() }),
       }],
     });
+  }
+
+  /** Cliente extra da turma do contrato, com senha e conta comum, criado uma vez por execução. */
+  async function extraCustomer(id: string, email: string): Promise<void> {
+    const db = h.db.client;
+    await db.userIdentity.upsert({ where: { id }, create: { id, profile: 'CUSTOMER', status: 'ACTIVE', email, workspaceId: WORKSPACE }, update: { status: 'ACTIVE' } });
+    await db.passwordCredential.upsert({ where: { identityId: id }, create: { identityId: id, hash }, update: { hash, invalidatedAt: null } });
+    if ((await db.customerAccount.findUnique({ where: { identityId: id } })) === null) {
+      const opened = await pe.openAccount(WORKSPACE, 'STANDARD');
+      await db.customerAccount.create({ data: { identityId: id, workspaceId: WORKSPACE, accountId: opened.id } });
+    }
+  }
+
+  /** Cliente do contrato com conta e solicitação aprovada (CPF e celular do cadastro), sem chaves ativas. */
+  async function customerWithRegistration(status: 'ACTIVE' | 'BLOCKED' = 'ACTIVE'): Promise<string> {
+    const accountId = await customerAccountWithEntries(status);
+    await h.db.client.onboardingRequest.createMany({
+      skipDuplicates: true,
+      data: [{
+        id: CUSTOMER_REQUEST, workspaceId: WORKSPACE, status: 'APPROVED', name: 'Pessoa do Contrato', cpf: CONTRACT_CPF, birthDate: new Date('1990-01-31'),
+        email: customer.email, phone: '11987654321', passwordHash: hash, businessDate: new Date('2026-11-29'), clockRevision: 0, identityId: CUSTOMER, decidedAt: new Date(),
+      }],
+    });
+    // Chaves não são apagáveis: as ativas de interações anteriores passam a excluídas (a única transição permitida).
+    await h.db.client.pixKey.updateMany({ where: { identityId: CUSTOMER, status: 'ACTIVE' }, data: { status: 'DELETED', deletedAt: new Date() } });
+    return accountId;
+  }
+
+  /** Chave ativa gravada pelo dono para o cliente do contrato; devolve o identificador. */
+  async function pixKeyOf(accountId: string, type: 'CPF' | 'EMAIL' | 'RANDOM', value: string): Promise<string> {
+    const created = await h.db.client.pixKey.create({
+      data: { workspaceId: WORKSPACE, identityId: CUSTOMER, accountId, type, value, status: 'ACTIVE', idempotencyKey: `estado-${randomUUID()}`, requestFingerprint: 'a'.repeat(64) },
+      select: { id: true },
+    });
+    return created.id;
   }
 
   const state = (prepare: () => Promise<unknown>) => async (): Promise<unknown> => {
@@ -362,6 +406,51 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       }
       await enter(facilitator);
     }),
+    'sessão de cliente com cadastro aprovado e chaves': state(async () => {
+      await pixKeyOf(await customerWithRegistration(), 'CPF', CONTRACT_CPF);
+      await enter(customer);
+    }),
+    'sessão de cliente sem chaves': state(async () => {
+      await customerWithRegistration();
+      await enter(customer);
+    }),
+    'sessão de cliente com chave de e-mail ativa': state(async () => {
+      await pixKeyOf(await customerWithRegistration(), 'EMAIL', customer.email);
+      await enter(customer);
+    }),
+    'sessão de cliente com cinco chaves': state(async () => {
+      const accountId = await customerWithRegistration();
+      for (let i = 0; i < 5; i += 1) {
+        await pixKeyOf(accountId, 'RANDOM', randomUUID());
+      }
+      await enter(customer);
+    }),
+    'sessão de cliente com conta bloqueada e chave': state(async () => {
+      const accountId = await customerWithRegistration();
+      const keyId = await pixKeyOf(accountId, 'CPF', CONTRACT_CPF);
+      await h.db.client.account.update({ where: { id: accountId }, data: { status: 'BLOCKED' } });
+      await enter(customer);
+      return { keyId };
+    }),
+    'sessão de cliente sem cadastro aprovado': state(async () => {
+      await extraCustomer(CUSTOMER_UNREGISTERED, customerUnregistered.email);
+      await enter(customerUnregistered);
+    }),
+    'sessão de cliente com chave de cadastro já usada': state(async () => {
+      await extraCustomer(CUSTOMER_REPLAY, customerReplay.email);
+      await enter(customerReplay);
+      // Cadastro real por HTTP com a chave de idempotência; a interação repete a mesma intenção (ou outra, para o conflito).
+      const response = await fetch(`${server.url}/api/v1/pix/keys`, {
+        method: 'POST',
+        headers: { cookie: context.cookie ?? '', 'x-csrf-token': csrfToken(context.secret), 'content-type': 'application/json', 'idempotency-key': REUSED_PIX_KEY },
+        body: JSON.stringify({ type: 'RANDOM' }),
+      });
+      expect([200, 201]).toContain(response.status);
+    }),
+    'sessão de facilitador com chaves do cliente': state(async () => {
+      await pixKeyOf(await customerWithRegistration(), 'CPF', CONTRACT_CPF);
+      await enter(facilitator);
+    }),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });
       await enter(facilitator);
@@ -375,10 +464,13 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       pactUrls: [resolve('test/contract/pacts/finbank-v2-web-finbank-v2-api.json')],
       logLevel: 'error',
       // Só estados que criam identificador devolvem valores para o pacto; os demais não devolvem nada.
-      stateHandlers: Object.fromEntries(Object.entries(STATES).map(([name, prepare]) => [name, async () => {
+      stateHandlers: Object.fromEntries(Object.entries(STATES).map(([name, prepare]) => [name, async (): Promise<Record<string, string> | undefined> => {
         const value = await prepare();
-        const id = typeof value === 'object' && value !== null ? (value as { preparationId?: unknown }).preparationId : undefined;
-        return typeof id === 'string' ? { preparationId: id } : undefined;
+        const ids = typeof value === 'object' && value !== null ? (value as { preparationId?: unknown; keyId?: unknown }) : {};
+        if (typeof ids.preparationId === 'string') {
+          return { preparationId: ids.preparationId };
+        }
+        return typeof ids.keyId === 'string' ? { keyId: ids.keyId } : undefined;
       }])),
       requestFilter: (request: ProxiedRequest, _response: unknown, next: () => void) => {
         // Escrita sem corpo: o navegador envia tamanho zero; o proxy do Pact, transferência em blocos.
