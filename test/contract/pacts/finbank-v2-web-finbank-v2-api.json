@@ -1531,6 +1531,154 @@
       }
     },
     {
+      "description": "bloqueios de integridade ativos",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turma de contas bloqueadas por integridade"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000008/integrity-holds",
+        "query": {
+          "status": [
+            "ACTIVE"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "items": [
+            {
+              "accountId": "66666666-6666-4666-8666-666666666667",
+              "createdAt": "2026-11-30T15:00:00.000Z",
+              "customerId": "9c000000-0000-4000-8000-000000000006",
+              "holdId": "9f000000-0000-4000-8000-000000000101",
+              "originRunId": "9f000000-0000-4000-8000-000000000001",
+              "reason": "BALANCE_MISMATCH",
+              "releaseJustification": null,
+              "releaseRunId": null,
+              "releasedAt": null,
+              "scope": "ACCOUNT",
+              "status": "ACTIVE"
+            },
+            {
+              "accountId": "66666666-6666-4666-8666-666666666667",
+              "createdAt": "2026-11-30T15:00:00.000Z",
+              "customerId": "9c000000-0000-4000-8000-000000000006",
+              "holdId": "9f000000-0000-4000-8000-000000000101",
+              "originRunId": "9f000000-0000-4000-8000-000000000001",
+              "reason": "BALANCE_MISMATCH",
+              "releaseJustification": null,
+              "releaseRunId": null,
+              "releasedAt": null,
+              "scope": "ACCOUNT",
+              "status": "ACTIVE"
+            }
+          ],
+          "nextCursor": null
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 2
+                }
+              ]
+            },
+            "$.items[*].accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].customerId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].holdId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].originRunId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "cadastrar CPF sem cadastro aprovado",
       "providerStates": [
         {
@@ -3042,6 +3190,147 @@
       }
     },
     {
+      "description": "confirmar PIX com bloqueio de integridade",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com bloqueio de integridade e chave de destinatário"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "1.00",
+          "key": "71460238001",
+          "keyRef": "9b000000-0000-4000-8000-000000000201",
+          "keyType": "CPF"
+        },
+        "generators": {
+          "body": {
+            "$.keyRef": {
+              "expression": "${keyRef}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "Idempotency-Key": "chave-contrato-pix-integridade",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "body": {
+            "$.keyRef": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "Idempotency-Key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{8,128}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/pix/payments"
+      },
+      "response": {
+        "body": {
+          "amount": "1.00",
+          "createdAt": "2026-11-30T15:00:00.000Z",
+          "currency": "BRL",
+          "keyType": "CPF",
+          "modality": "PIX_KEY",
+          "paymentId": "9d000000-0000-4000-8000-000000000201",
+          "recipient": {
+            "document": "***.602.380-**",
+            "name": "Pessoa Recebedora"
+          },
+          "rejectionReason": "INTEGRITY_HOLD",
+          "status": "REJECTED"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.paymentId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recipient.document": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\*\\*\\*\\.[0-9]{3}\\.[0-9]{3}-\\*\\*$"
+                }
+              ]
+            },
+            "$.recipient.name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
       "description": "confirmar PIX sem saldo",
       "providerStates": [
         {
@@ -3462,6 +3751,71 @@
       }
     },
     {
+      "description": "conta do cliente com bloqueio de integridade",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turma de contas bloqueadas por integridade"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000008/customers/9c000000-0000-4000-8000-000000000006/account"
+      },
+      "response": {
+        "body": {
+          "accountId": "66666666-6666-4666-8666-666666666667",
+          "balance": "50.07",
+          "customerId": "9c000000-0000-4000-8000-000000000006",
+          "history": [],
+          "integrityHold": true,
+          "status": "ACTIVE",
+          "workspaceId": "9a000000-0000-4000-8000-000000000008"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.balance": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "conta do cliente pelo facilitador",
       "providerStates": [
         {
@@ -3502,6 +3856,7 @@
               "toStatus": "ACTIVE"
             }
           ],
+          "integrityHold": false,
           "status": "ACTIVE",
           "workspaceId": "11111111-1111-4111-8111-111111111111"
         },
@@ -3581,6 +3936,14 @@
                 }
               ]
             },
+            "$.integrityHold": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.status": {
               "combine": "AND",
               "matchers": [
@@ -3627,6 +3990,7 @@
           "accountId": "66666666-6666-4666-8666-666666666666",
           "balance": "25.00",
           "currency": "BRL",
+          "integrityHold": false,
           "status": "ACTIVE"
         },
         "headers": {
@@ -3652,12 +4016,83 @@
                 }
               ]
             },
+            "$.integrityHold": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.status": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "regex",
                   "regex": "^(ACTIVE|BLOCKED)$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "conta própria com bloqueio de integridade",
+      "providerStates": [
+        {
+          "name": "sessão de cliente com bloqueio de integridade"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/accounts/me"
+      },
+      "response": {
+        "body": {
+          "accountId": "66666666-6666-4666-8666-666666666667",
+          "balance": "50.07",
+          "currency": "BRL",
+          "integrityHold": true,
+          "status": "ACTIVE"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.balance": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
                 }
               ]
             }
@@ -3873,6 +4308,82 @@
       "response": {
         "body": {
           "code": "ACCOUNT_BLOCKED",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      }
+    },
+    {
+      "description": "crédito em conta com bloqueio de integridade",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turma de contas bloqueadas por integridade"
+        }
+      ],
+      "request": {
+        "body": {
+          "amount": "10.00",
+          "justification": "Saldo inicial do contrato"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "Idempotency-Key": "chave-contrato-integridade-1",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "Idempotency-Key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{8,128}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000008/customers/9c000000-0000-4000-8000-000000000006/account/educational-credits"
+      },
+      "response": {
+        "body": {
+          "code": "INTEGRITY_HOLD",
           "correlationId": "corr-12345678"
         },
         "headers": {
@@ -4452,6 +4963,203 @@
           }
         },
         "status": 404
+      }
+    },
+    {
+      "description": "execuções de reconciliação",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turma de contas bloqueadas por integridade"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000008/reconciliations"
+      },
+      "response": {
+        "body": {
+          "items": [
+            {
+              "accountCount": 2,
+              "consistent": false,
+              "createdAt": "2026-11-30T15:00:00.000Z",
+              "divergences": [
+                {
+                  "accountId": "66666666-6666-4666-8666-666666666667",
+                  "customerId": "9c000000-0000-4000-8000-000000000006",
+                  "difference": "0.07",
+                  "ledger": "50.00",
+                  "recorded": "50.07",
+                  "type": "BALANCE_MISMATCH"
+                },
+                {
+                  "accountId": "66666666-6666-4666-8666-666666666667",
+                  "customerId": "9c000000-0000-4000-8000-000000000006",
+                  "difference": "0.07",
+                  "ledger": "50.00",
+                  "recorded": "50.07",
+                  "type": "BALANCE_MISMATCH"
+                }
+              ],
+              "operationCount": 1,
+              "purpose": "CHECK",
+              "runId": "9f000000-0000-4000-8000-000000000001",
+              "triggeredBy": "FACILITATOR",
+              "workspaceId": "9a000000-0000-4000-8000-000000000008"
+            }
+          ],
+          "nextCursor": null
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.items[*].accountCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.items[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].divergences": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 2
+                }
+              ]
+            },
+            "$.items[*].divergences[*].accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].divergences[*].customerId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].divergences[*].difference": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].divergences[*].ledger": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].divergences[*].recorded": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].operationCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.items[*].runId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].triggeredBy": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(FACILITATOR|OPERATOR)$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       }
     },
     {
@@ -6618,6 +7326,368 @@
           "Content-Type": "application/json; charset=utf-8"
         },
         "status": 200
+      }
+    },
+    {
+      "description": "reconciliar turma com divergência já bloqueada",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turma de contas bloqueadas por integridade"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000008/reconciliations"
+      },
+      "response": {
+        "body": {
+          "createdHolds": [],
+          "run": {
+            "accountCount": 2,
+            "consistent": false,
+            "createdAt": "2026-11-30T15:00:00.000Z",
+            "divergences": [
+              {
+                "accountId": "66666666-6666-4666-8666-666666666667",
+                "customerId": "9c000000-0000-4000-8000-000000000006",
+                "difference": "0.07",
+                "ledger": "50.00",
+                "recorded": "50.07",
+                "type": "BALANCE_MISMATCH"
+              },
+              {
+                "accountId": "66666666-6666-4666-8666-666666666667",
+                "customerId": "9c000000-0000-4000-8000-000000000006",
+                "difference": "0.07",
+                "ledger": "50.00",
+                "recorded": "50.07",
+                "type": "BALANCE_MISMATCH"
+              }
+            ],
+            "operationCount": 1,
+            "purpose": "CHECK",
+            "runId": "9f000000-0000-4000-8000-000000000001",
+            "triggeredBy": "FACILITATOR",
+            "workspaceId": "9a000000-0000-4000-8000-000000000008"
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.run.accountCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.run.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.run.divergences": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 2
+                }
+              ]
+            },
+            "$.run.divergences[*].accountId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.run.divergences[*].customerId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.run.divergences[*].difference": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.run.divergences[*].ledger": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.run.divergences[*].recorded": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                },
+                {
+                  "match": "regex",
+                  "regex": "^-?[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.run.operationCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.run.runId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.run.triggeredBy": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(FACILITATOR|OPERATOR)$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
+      "description": "reconciliar turma consistente",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com conta do cliente ativa"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/reconciliations"
+      },
+      "response": {
+        "body": {
+          "createdHolds": [],
+          "run": {
+            "accountCount": 2,
+            "consistent": true,
+            "createdAt": "2026-11-30T15:00:00.000Z",
+            "divergences": [],
+            "operationCount": 1,
+            "purpose": "CHECK",
+            "runId": "9f000000-0000-4000-8000-000000000001",
+            "triggeredBy": "FACILITATOR",
+            "workspaceId": "11111111-1111-4111-8111-111111111111"
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.run.accountCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.run.createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.run.operationCount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.run.runId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.run.triggeredBy": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(FACILITATOR|OPERATOR)$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      }
+    },
+    {
+      "description": "reconciliar turma sem vínculo",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador sem vínculo"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/reconciliations"
+      },
+      "response": {
+        "body": {
+          "code": "RESOURCE_NOT_FOUND",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
       }
     },
     {

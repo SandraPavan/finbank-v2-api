@@ -15,6 +15,9 @@ import { hashEnrollmentCode } from '../../src/enrollment/domain/enrollment-code.
 import { hashStatusCredential } from '../../src/onboarding/domain/status-credential.js';
 import { PrismaPaymentExecutionStore } from '../../src/payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionService } from '../../src/payment-execution/application/payment-execution.service.js';
+import { PrismaIntegrityStore } from '../../src/reconciliation/adapters/prisma-integrity.store.js';
+import { PrismaReconciliationReader } from '../../src/reconciliation/adapters/prisma-reconciliation.reader.js';
+import { IntegrityService } from '../../src/reconciliation/application/integrity.service.js';
 import { startApp } from '../integration/authentication/http-support.js';
 import { networkGuardActive } from '../support/network-guard.js';
 import { type AuthHarness, authHarness } from '../integration/authentication/support.js';
@@ -67,6 +70,13 @@ const PAYEE_REQUEST = '9b000000-0000-4000-8000-000000000102';
 const PAYEE_CPF = '71460238001';
 const customerPayer = { alias: ALIAS, email: 'pagador@contrato.test' };
 const REUSED_PAYMENT_KEY = 'chave-contrato-pix-pagamento-repetida';
+// Integridade: turma própria, porque bloqueios não são apagáveis; dois saldos alterados que se compensam (só no teste).
+const WS_HELD = '9a000000-0000-4000-8000-000000000008';
+const HELD_ALIAS = 'turma-integridade';
+const CUSTOMER_HELD = '9c000000-0000-4000-8000-000000000006';
+const CUSTOMER_HELD_PAYEE = '9c000000-0000-4000-8000-000000000007';
+const HELD_PAYEE_REQUEST = '9b000000-0000-4000-8000-000000000103';
+const customerHeld = { alias: HELD_ALIAS, email: 'integridade@contrato.test' };
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
 
@@ -256,6 +266,54 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       select: { id: true },
     })).id;
     await enter(customerPayer);
+    return keyRef;
+  }
+
+  /**
+   * Turma com duas contas bloqueadas por integridade (saldos alterados pelo dono, só no teste, que se compensam: a turma
+   * não congela) e a reconciliação do operador já registrada. Recebedor com chave CPF. Devolve a referência da chave.
+   */
+  async function heldWorkspace(): Promise<string> {
+    const db = h.db.client;
+    await db.workspace.upsert({ where: { id: WS_HELD }, create: { id: WS_HELD, alias: HELD_ALIAS }, update: {} });
+    await link(WS_HELD);
+    if ((await db.account.count({ where: { workspaceId: WS_HELD, kind: 'CONTRA' } })) === 0) {
+      await pe.openAccount(WS_HELD, 'CONTRA');
+    }
+    const accounts: string[] = [];
+    for (const [id, email] of [[CUSTOMER_HELD, customerHeld.email], [CUSTOMER_HELD_PAYEE, 'recebedor-integridade@contrato.test']] as const) {
+      await db.userIdentity.upsert({ where: { id }, create: { id, profile: 'CUSTOMER', status: 'ACTIVE', email, workspaceId: WS_HELD }, update: { status: 'ACTIVE' } });
+      await db.passwordCredential.upsert({ where: { identityId: id }, create: { identityId: id, hash }, update: { hash, invalidatedAt: null } });
+      let linked = await db.customerAccount.findUnique({ where: { identityId: id } });
+      if (linked === null) {
+        const opened = await pe.openAccount(WS_HELD, 'STANDARD');
+        linked = await db.customerAccount.create({ data: { identityId: id, workspaceId: WS_HELD, accountId: opened.id } });
+        await pe.credit({ workspaceId: WS_HELD, operationKey: `contrato-integridade-${id}`, accountId: opened.id, amountCents: 5_000n });
+      }
+      accounts.push(linked.accountId);
+    }
+    const [held = '', payee = ''] = accounts;
+    await db.onboardingRequest.createMany({
+      skipDuplicates: true,
+      data: [{
+        id: HELD_PAYEE_REQUEST, workspaceId: WS_HELD, status: 'APPROVED', name: 'Pessoa Recebedora', cpf: PAYEE_CPF, birthDate: new Date('1992-04-10'),
+        email: 'recebedor-integridade@contrato.test', phone: '11912345678', passwordHash: hash, businessDate: new Date('2026-11-29'), clockRevision: 0,
+        identityId: CUSTOMER_HELD_PAYEE, decidedAt: new Date(),
+      }],
+    });
+    const active = await db.pixKey.findFirst({ where: { identityId: CUSTOMER_HELD_PAYEE, status: 'ACTIVE' } });
+    const keyRef = active?.id ?? (await db.pixKey.create({
+      data: { workspaceId: WS_HELD, identityId: CUSTOMER_HELD_PAYEE, accountId: payee, type: 'CPF', value: PAYEE_CPF, status: 'ACTIVE', idempotencyKey: `estado-${randomUUID()}`, requestFingerprint: 'a'.repeat(64) },
+      select: { id: true },
+    })).id;
+    if ((await db.integrityHold.count({ where: { workspaceId: WS_HELD, releasedAt: null } })) === 0) {
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "account" SET "balance_cents" = "balance_cents" + 7 WHERE "id" = ${held}::uuid`;
+        await tx.$executeRaw`UPDATE "account" SET "balance_cents" = "balance_cents" - 7 WHERE "id" = ${payee}::uuid`;
+      });
+      const operator = new IntegrityService(new PrismaReconciliationReader(db), new PrismaIntegrityStore(db));
+      await operator.reconcileAsOperator(HELD_ALIAS, `corr-contrato-${randomUUID()}`);
+    }
     return keyRef;
   }
 
@@ -501,6 +559,19 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       expect([200, 201]).toContain(response.status);
       const { paymentId } = (await response.json()) as { paymentId: string };
       return { keyRef, paymentId };
+    }),
+    'sessão de facilitador com turma de contas bloqueadas por integridade': state(async () => {
+      await heldWorkspace();
+      await enter(facilitator);
+    }),
+    'sessão de cliente com bloqueio de integridade': state(async () => {
+      await heldWorkspace();
+      await enter(customerHeld);
+    }),
+    'sessão de cliente com bloqueio de integridade e chave de destinatário': state(async () => {
+      const keyRef = await heldWorkspace();
+      await enter(customerHeld);
+      return { keyRef };
     }),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });
