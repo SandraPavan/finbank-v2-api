@@ -542,3 +542,32 @@ describe('arquitetura do pagamento PIX', () => {
     expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts']);
   });
 });
+
+describe('arquitetura dos logs (DEV-046)', () => {
+  it('nenhum arquivo usa console nem o Logger do NestJS: os logs passam pelo log estruturado', () => {
+    expect(files.filter((f) => /console\.|\bLogger\b/.test(f.text)).map((f) => f.path)).toEqual([]);
+  });
+
+  it('só o adaptador escreve na saída padrão, além da linha de comando do operador (interface, não log)', () => {
+    const writers = files.filter((f) => /process\.(stdout|stderr)/.test(f.text)).map((f) => f.path).sort();
+    expect(writers).toEqual(['admin.ts', 'observability/json-log.ts']);
+  });
+
+  it('só a raiz, a fronteira HTTP, a guarda de acesso e o health usam o log; os módulos de domínio, não', () => {
+    const users = files.filter((f) => !f.path.startsWith('observability/') && imports(f.text).some((s) => /\/observability\//.test(s))).map((f) => f.path).sort();
+    expect(users).toEqual(['app.module.ts', 'config/app-config.ts', 'health/health.service.ts', 'http/access-log.ts', 'http/configure-http.ts', 'http/problem.filter.ts', 'main.ts']);
+  });
+
+  it('a anotação de resultado só é usada pelos controllers (pasta http) e pela guarda de acesso', () => {
+    const users = files.filter((f) => imports(f.text).some((s) => /\/access-log\.js$/.test(s))).map((f) => f.path).sort();
+    expect(users.every((p) => p.startsWith('http/') || /\/http\//.test(p))).toBe(true);
+  });
+
+  it('o log estruturado não depende de módulos da aplicação', () => {
+    for (const file of files.filter((f) => f.path.startsWith('observability/'))) {
+      for (const spec of imports(file.text)) {
+        expect(spec, file.path).toMatch(/^\.\/|^@nestjs\/common$/);
+      }
+    }
+  });
+});

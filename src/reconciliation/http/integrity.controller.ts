@@ -1,6 +1,7 @@
 import { type ArgumentsHost, Catch, Controller, type ExceptionFilter, Get, HttpCode, Param, Post, Query, Req, UseFilters } from '@nestjs/common';
 import { IdentityProblemFilter } from '../../access/http/access-problems.js';
 import { CurrentWorkspace } from '../../access/http/operation-context.js';
+import { noteOutcome } from '../../http/access-log.js';
 import { FacilitatorWorkspaceAccess, WORKSPACE_PARAM } from '../../http/access-policy.js';
 import type { HttpRequest, HttpResponse } from '../../http/http-types.js';
 import { correlationIdOf, type ProblemCode, ProblemError, sendProblem } from '../../http/problem.js';
@@ -61,8 +62,10 @@ export class IntegrityController {
   /** Repetir é seguro: grava nova evidência e não duplica bloqueio ativo. */
   @Post('reconciliations')
   @HttpCode(201)
-  reconcile(@CurrentWorkspace() access: WorkspaceAccess, @Req() request: HttpRequest): Promise<ReconciliationOutcome> {
-    return this.integrity.reconcileAsFacilitator(access, correlationIdOf(request));
+  async reconcile(@CurrentWorkspace() access: WorkspaceAccess, @Req() request: HttpRequest): Promise<ReconciliationOutcome> {
+    const outcome = await this.integrity.reconcileAsFacilitator(access, correlationIdOf(request));
+    noteOutcome(request, { result: outcome.run.consistent ? 'CONSISTENT' : 'DIVERGENT', operationId: outcome.run.runId, count: outcome.createdHolds.length });
+    return outcome;
   }
 
   @Get('reconciliations')

@@ -78,6 +78,23 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
 | `LOGIN_MAX_RESTRICTION_SECONDS` | `900` | Até 86400, não menor que a inicial |
 | `EDUCATIONAL_CREDIT_MAX_PER_OPERATION` | `1000.00` | Reais com duas casas, positivo; máximo por crédito educacional |
 | `EDUCATIONAL_CREDIT_MAX_PER_ACCOUNT` | `10000.00` | Reais com duas casas, não menor que o por crédito; total acumulado de créditos por conta |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` ou `silent` (desliga); nível mínimo dos logs estruturados. Inválido encerra com código 1 |
+
+## Logs estruturados (DEV-046)
+
+Uma linha JSON por evento na saída padrão, sem dependência nova (`src/observability/`). Os logs não substituem a auditoria, o ledger nem os resultados financeiros.
+
+- **Campos fixos:** `timestamp` (horário real, UTC), `service` (`finbank-v2-api`), `environment` (`FINBANK_ENVIRONMENT`), `level` e `event`.
+- **Campos opcionais, por lista de permissão:** `correlationId`, `traceId` (com os traces, na próxima história), `workspaceId`, `operationId`, `method`, `route`, `status`, `durationMs`, `result`, `code`, `modality`, `count`, `context`, `errorType` e `message`. Campo fora da lista é descartado; texto só passa num formato restrito (sem `@`, `=`, `?`, `&`, aspas duplas ou quebra de linha), então e-mail, consulta, cookie e cabeçalho não saem nem por descuido.
+- **Eventos:**
+  - `http.request`: uma linha por requisição a `/api`, ao fim da resposta, com método, rota declarada (`/api/v1/facilitator/workspaces/:workspaceId`, ou `unmatched`, nunca a URL recebida), status, duração em ms, correlação (a mesma do `X-Correlation-ID`), workspace confirmado pela guarda e `code` do Problem Details. A confirmação do PIX, o crédito e a reconciliação acrescentam o resultado (`result`, `code`, `operationId`, `modality`, `count`).
+  - `http.unexpected_error`: tipo do erro e correlação, nunca a mensagem.
+  - `health.database`, `app.started`, `app.start_failed` e `nest.log` (logs internos do NestJS, só mensagem e contexto).
+- **Nunca no log:** senha, credencial temporária, cookie, segredo de sessão, token CSRF, CPF, e-mail, telefone, chave PIX, justificativa, valores em reais, corpo, consulta e cabeçalhos. A data simulada não entra nesta etapa.
+- **Módulos sem log:** os módulos de domínio não registram (teste de arquitetura); o controller só anota o resultado na requisição e a fronteira HTTP escreve.
+- **Falha:** a escrita nunca lança exceção para quem registra; a linha de acesso sai depois da resposta. Com o destino falhando, operações, saldos e auditoria não mudam.
+- **Testes:** as suítes rodam com `LOG_LEVEL=silent`; `test/integration/observability/` liga os logs e varre a saída.
+- **Retenção e coleta:** só a saída padrão; coleta, retenção e painéis vêm com a stack de observabilidade.
 
 ## Persistência
 
@@ -133,7 +150,7 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
 - Ambas respondem com `Cache-Control: no-store`. A rota antiga `GET /health` foi substituída e responde 404.
 - **Readiness:** executa `SELECT 1` a cada chamada (`PrismaService.ping`), com limite técnico de 2 s (`READINESS_TIMEOUT_MS`). Esse limite não é um SLO. Estourar o limite conta como `down`. Quando o banco volta, a readiness se recupera sozinha, sem reiniciar a aplicação.
 - **Payload:** nunca inclui mensagem de erro, código, host, porta, usuário, URL ou nome do banco.
-- **Log:** o motivo sanitizado (por exemplo `DatabaseNotReachable` ou `PingTimeout`) vai só para o log, e apenas na mudança de estado (`up→down` em warn, `down→up` em log).
+- **Log:** o motivo sanitizado (por exemplo `DatabaseNotReachable` ou `PingTimeout`) vai só para o log (`health.database`), e apenas na mudança de estado (`DOWN` em `warn`, `UP` em `info`).
 - **Banco indisponível na subida:** continua sendo fail-fast, com código de saída 1 (DEV-003).
 - **Healthcheck de container:** `dist/healthcheck.js` chama `http://127.0.0.1:$PORT/health/ready` e sai com 0 só em HTTP 200. Usa o mesmo parser de `PORT` da aplicação e tem timeout de 2,5 s. O Compose do `finbank-v2-infra` usa esse script.
 

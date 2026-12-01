@@ -1,4 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { EVENT_LOG, type EventLog } from '../observability/log.js';
 import { DatabaseUnavailableError } from '../persistence/database-errors.js';
 import { PrismaService } from '../persistence/prisma.service.js';
 
@@ -17,10 +18,12 @@ export type DatabaseProbe = Pick<PrismaService, 'ping'>;
 
 @Injectable()
 export class HealthService {
-  private readonly logger = new Logger(HealthService.name);
   private databaseUp: boolean | undefined;
 
-  constructor(@Inject(PrismaService) private readonly database: DatabaseProbe) {}
+  constructor(
+    @Inject(PrismaService) private readonly database: DatabaseProbe,
+    @Inject(EVENT_LOG) private readonly log: EventLog,
+  ) {}
 
   getLiveness(): LivenessStatus {
     return { status: 'ok' };
@@ -46,9 +49,9 @@ export class HealthService {
     const previous = this.databaseUp;
     this.databaseUp = up;
     if (!up) {
-      this.logger.warn(`Readiness: ${reason ?? 'Banco de dados indisponível.'}`);
+      this.log.write('warn', 'health.database', { result: 'DOWN', message: reason ?? 'Banco de dados indisponível.' });
     } else if (previous === false) {
-      this.logger.log('Readiness: banco de dados disponível novamente.');
+      this.log.write('info', 'health.database', { result: 'UP', message: 'Banco de dados disponível novamente.' });
     }
   }
 }

@@ -1,4 +1,6 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { EVENT_LOG, type EventLog } from '../observability/log.js';
+import { accessLog } from './access-log.js';
 import { type HttpRequest, type HttpResponse, header, isApiPath } from './http-types.js';
 import { correlationIdOf, ProblemError, sendProblem } from './problem.js';
 
@@ -12,6 +14,8 @@ export const HTTP_APPLICATION_OPTIONS = { bodyParser: false } as const;
 /** Correlação, cabeçalhos e limites de entrada, aplicados antes das rotas. Sem CORS. */
 export function configureHttp(app: NestExpressApplication): void {
   app.disable('x-powered-by');
+  // Primeiro: até as recusas dos passos seguintes (415, 413) ganham a linha de acesso.
+  app.use(accessLog(app.get<EventLog>(EVENT_LOG)));
   app.use((request: HttpRequest, response: HttpResponse, next: () => void) => {
     if (!isApiPath(request.originalUrl)) {
       next();

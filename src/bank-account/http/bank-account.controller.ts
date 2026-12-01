@@ -1,6 +1,7 @@
 import { type ArgumentsHost, Body, Catch, Controller, type ExceptionFilter, Get, HttpCode, Param, Post, Query, Req, Res, UseFilters } from '@nestjs/common';
 import { IdentityProblemFilter } from '../../access/http/access-problems.js';
 import { CurrentWorkspace } from '../../access/http/operation-context.js';
+import { noteOutcome } from '../../http/access-log.js';
 import { FacilitatorWorkspaceAccess, WORKSPACE_PARAM } from '../../http/access-policy.js';
 import { type HttpRequest, type HttpResponse, header } from '../../http/http-types.js';
 import { correlationIdOf, type ProblemCode, ProblemError, sendProblem } from '../../http/problem.js';
@@ -112,6 +113,7 @@ export class BankAccountController {
   ): Promise<CreditView> {
     const view = await this.credits.credit(access, customerId, header(request, 'idempotency-key'), body, correlationIdOf(request));
     response.status(view.replayed ? 200 : 201);
+    noteOutcome(request, { result: view.replayed ? 'REPLAYED' : 'CREDITED', operationId: view.operationId });
     return view;
   }
 }

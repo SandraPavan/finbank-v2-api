@@ -10,6 +10,9 @@ import { EnrollmentModule } from './enrollment/enrollment.module.js';
 import { HealthModule } from './health/health.module.js';
 import { HttpModule } from './http/http.module.js';
 import { IdentityModule } from './identity/identity.module.js';
+import { JsonLog } from './observability/json-log.js';
+import type { EventLog } from './observability/log.js';
+import { ObservabilityModule } from './observability/observability.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PaymentExecutionModule } from './payment-execution/payment-execution.module.js';
 import { PersistenceModule } from './persistence/persistence.module.js';
@@ -20,7 +23,8 @@ import { SimulationClockModule } from './simulation-clock/simulation-clock.modul
 
 @Module({})
 export class AppModule {
-  static forRoot(config: AppConfig): DynamicModule {
+  /** `log`: o mesmo do bootstrap, quando o `main.ts` já o criou; senão, um novo pela configuração. */
+  static forRoot(config: AppConfig, log: EventLog = new JsonLog({ level: config.logLevel, environment: config.environment })): DynamicModule {
     const authentication = AuthenticationModule.forRoot(config);
     return {
       module: AppModule,
@@ -35,6 +39,7 @@ export class AppModule {
         HealthModule,
         HttpModule,
         IdentityModule,
+        ObservabilityModule.forRoot(log),
         OnboardingModule.forRoot(authentication, config),
         PaymentExecutionModule,
         PixKeyModule,

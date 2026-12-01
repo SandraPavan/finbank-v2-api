@@ -1,6 +1,7 @@
 import { type ArgumentsHost, Body, Catch, Controller, type ExceptionFilter, Get, HttpCode, Param, Post, Query, Req, Res, UseFilters } from '@nestjs/common';
 import { IdentityProblemFilter } from '../../access/http/access-problems.js';
 import { CurrentWorkspace } from '../../access/http/operation-context.js';
+import { noteOutcome } from '../../http/access-log.js';
 import { CustomerAccess } from '../../http/access-policy.js';
 import { type HttpRequest, type HttpResponse, header } from '../../http/http-types.js';
 import { correlationIdOf, type ProblemCode, ProblemError, sendProblem } from '../../http/problem.js';
@@ -60,6 +61,7 @@ export class PixPaymentController {
   ): Promise<PaymentView> {
     const result = await this.payments.confirm(access, header(request, 'idempotency-key'), body, correlationIdOf(request));
     response.status(result.replayed ? 200 : 201);
+    noteOutcome(request, { result: result.payment.status, code: result.payment.rejectionReason, operationId: result.payment.paymentId, modality: result.payment.modality });
     return result.payment;
   }
 

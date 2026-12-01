@@ -1,6 +1,7 @@
 import { type CanActivate, type ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthContext } from '../../authentication/http/auth-context.js';
+import { noteWorkspace } from '../../http/access-log.js';
 import { ACCESS_POLICY, type AccessPolicy, WORKSPACE_PARAM } from '../../http/access-policy.js';
 import type { HttpRequest } from '../../http/http-types.js';
 import { ProblemError } from '../../http/problem.js';
@@ -56,6 +57,9 @@ export class AccessGuard implements CanActivate {
         }
       }
       setOperationContext(request, { session, workspace });
+      if (workspace !== null) {
+        noteWorkspace(request, workspace.workspaceId);
+      }
       return true;
     } catch (error) {
       throw accessProblem(error);

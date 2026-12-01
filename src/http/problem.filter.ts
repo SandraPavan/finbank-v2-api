@@ -1,5 +1,6 @@
-import { type ArgumentsHost, Catch, HttpException, Logger } from '@nestjs/common';
+import { type ArgumentsHost, Catch, HttpException, Inject } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
+import { EVENT_LOG, type EventLog } from '../observability/log.js';
 import { type HttpRequest, type HttpResponse, isApiPath } from './http-types.js';
 import { correlationIdOf, type ProblemCode, ProblemError, sendProblem } from './problem.js';
 
@@ -24,7 +25,9 @@ function statusOf(error: unknown): number | undefined {
 /** Erros de `/api/v1` viram Problem Details; as demais rotas mantêm o tratamento padrão. */
 @Catch()
 export class ProblemFilter extends BaseExceptionFilter {
-  private readonly log = new Logger(ProblemFilter.name);
+  constructor(@Inject(EVENT_LOG) private readonly log: EventLog) {
+    super();
+  }
 
   override catch(error: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
@@ -46,7 +49,7 @@ export class ProblemFilter extends BaseExceptionFilter {
     }
     // Só o tipo do erro: mensagem e pilha podem conter dados recebidos.
     const name = error instanceof Error ? error.constructor.name : typeof error;
-    this.log.error(`Falha inesperada (${name}), correlationId ${correlationIdOf(request)}`);
+    this.log.write('error', 'http.unexpected_error', { errorType: name, correlationId: correlationIdOf(request), message: 'Falha inesperada' });
     return new ProblemError('INTERNAL_ERROR');
   }
 }

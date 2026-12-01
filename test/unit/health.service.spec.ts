@@ -1,7 +1,11 @@
-import { Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HealthService, READINESS_TIMEOUT_MS, type DatabaseProbe } from '../../src/health/health.service.js';
+import type { EventLog } from '../../src/observability/log.js';
 import { DatabaseUnavailableError } from '../../src/persistence/database-errors.js';
+
+function recorder() {
+  return { write: vi.fn<EventLog['write']>() };
+}
 
 function probe(...outcomes: Array<'up' | Error>): DatabaseProbe & { ping: ReturnType<typeof vi.fn> } {
   const ping = vi.fn((): Promise<void> => {
@@ -18,13 +22,13 @@ describe('HealthService', () => {
 
   it('liveness não consulta o banco', () => {
     const database = probe(new DatabaseUnavailableError('DatabaseNotReachable'));
-    expect(new HealthService(database).getLiveness()).toEqual({ status: 'ok' });
+    expect(new HealthService(database, recorder()).getLiveness()).toEqual({ status: 'ok' });
     expect(database.ping).not.toHaveBeenCalled();
   });
 
   it('readiness reporta up com o limite técnico de tempo', async () => {
     const database = probe('up');
-    await expect(new HealthService(database).getReadiness()).resolves.toEqual({
+    await expect(new HealthService(database, recorder()).getReadiness()).resolves.toEqual({
       status: 'ok',
       checks: { database: 'up' },
     });
@@ -36,34 +40,33 @@ describe('HealthService', () => {
     new DatabaseUnavailableError('PingTimeout'),
     new Error('postgresql://usuario:segredo-x@db-interno:5432/finbank falhou'),
   ])('readiness reporta down sem detalhes no payload (%s)', async (failure) => {
-    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const result = await new HealthService(probe(failure)).getReadiness();
+    const result = await new HealthService(probe(failure), recorder()).getReadiness();
     expect(result).toEqual({ status: 'unavailable', checks: { database: 'down' } });
   });
 
   it('registra somente transições de estado, com mensagem sanitizada', async () => {
-    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const log = recorder();
     const raw = new Error('connect ECONNREFUSED db-interno:5432 usuario segredo-x');
     const service = new HealthService(
       probe('up', new DatabaseUnavailableError('DatabaseNotReachable'), new DatabaseUnavailableError('DatabaseNotReachable'), raw, 'up', 'up'),
+      log,
     );
 
     for (let i = 0; i < 6; i += 1) {
       await service.getReadiness();
     }
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith('Readiness: Banco de dados indisponível (DatabaseNotReachable).');
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log).toHaveBeenCalledWith('Readiness: banco de dados disponível novamente.');
-    const logged = [...warn.mock.calls, ...log.mock.calls].flat().join(' ');
+    expect(log.write.mock.calls).toEqual([
+      ['warn', 'health.database', { result: 'DOWN', message: 'Banco de dados indisponível (DatabaseNotReachable).' }],
+      ['info', 'health.database', { result: 'UP', message: 'Banco de dados disponível novamente.' }],
+    ]);
+    const logged = JSON.stringify(log.write.mock.calls);
     expect(logged).not.toMatch(/segredo|usuario|db-interno|5432|ECONNREFUSED/);
   });
 
   it('erro não sanitizado vira mensagem genérica no log', async () => {
-    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    await new HealthService(probe(new Error('senha=segredo-x host=db-interno'))).getReadiness();
-    expect(warn).toHaveBeenCalledWith('Readiness: Banco de dados indisponível.');
+    const log = recorder();
+    await new HealthService(probe(new Error('senha=segredo-x host=db-interno')), log).getReadiness();
+    expect(log.write).toHaveBeenCalledWith('warn', 'health.database', { result: 'DOWN', message: 'Banco de dados indisponível.' });
   });
 });

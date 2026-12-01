@@ -61,10 +61,18 @@ export function correlationIdOf(request: HttpRequest): string {
 }
 
 /** Problem Details (RFC 9457). */
+// Código do problema enviado, para o log de acesso; fora do objeto da requisição.
+const SENT_CODES = new WeakMap<object, ProblemCode>();
+
+export function problemCodeOf(request: HttpRequest): ProblemCode | undefined {
+  return SENT_CODES.get(request);
+}
+
 export function sendProblem(request: HttpRequest, response: HttpResponse, problem: ProblemError): void {
   if (response.headersSent) {
     return;
   }
+  SENT_CODES.set(request, problem.code);
   const [status, title] = PROBLEMS[problem.code];
   const { retryAfterSeconds, fields } = problem.options;
   const correlationId = correlationIdOf(request);

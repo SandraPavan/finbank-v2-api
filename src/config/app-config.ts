@@ -1,3 +1,5 @@
+import { isLogLevel, type LogLevel } from '../observability/log.js';
+
 export const DEFAULT_PORT = 3000;
 const MIN_PORT = 1;
 const MAX_PORT = 65_535;
@@ -42,6 +44,8 @@ export interface AppConfig {
   /** Classificação da implantação. Ausente = SHARED, o mais restritivo. */
   readonly environment: 'ISOLATED' | 'SHARED';
   readonly educationalCredit: EducationalCreditLimits;
+  /** Nível mínimo dos logs estruturados (DEV-046); `silent` desliga. */
+  readonly logLevel: LogLevel;
 }
 
 export class InvalidConfigError extends Error {
@@ -64,6 +68,7 @@ export function loadAppConfig(env: Readonly<Record<string, string | undefined>>)
     environment: parseEnvironmentKind(env['FINBANK_ENVIRONMENT']),
     temporaryCredentialHours: parseInteger('TEMPORARY_CREDENTIAL_HOURS', env['TEMPORARY_CREDENTIAL_HOURS'], 24, 168),
     educationalCredit: parseCreditLimits(env),
+    logLevel: parseLogLevel(env['LOG_LEVEL']),
   };
 }
 
@@ -113,6 +118,14 @@ function parseLoginLimits(env: Readonly<Record<string, string | undefined>>): Lo
     throw new InvalidConfigError('LOGIN_MAX_RESTRICTION_SECONDS', 'deve ser maior ou igual a LOGIN_RESTRICTION_SECONDS');
   }
   return limits;
+}
+
+function parseLogLevel(raw: string | undefined): LogLevel {
+  const level = raw ?? 'info';
+  if (!isLogLevel(level)) {
+    throw new InvalidConfigError('LOG_LEVEL', "deve ser 'debug', 'info', 'warn', 'error' ou 'silent'");
+  }
+  return level;
 }
 
 function parseEnvironmentKind(raw: string | undefined): 'ISOLATED' | 'SHARED' {

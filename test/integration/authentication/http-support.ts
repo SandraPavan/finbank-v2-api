@@ -12,7 +12,8 @@ import { OPENAPI_DOCUMENT } from '../../../src/http/openapi.js';
 export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export async function startApp(env: Record<string, string> = {}, controllers: Type[] = [], overrides: [unknown, unknown][] = []): Promise<{ app: NestExpressApplication; url: string }> {
-  const config = { ...loadAppConfig({ DATABASE_URL: inject('appDatabaseUrl'), ...env }), port: 0 };
+  // Logs desligados por padrão nas suítes; os testes de log ligam com LOG_LEVEL.
+  const config = { ...loadAppConfig({ DATABASE_URL: inject('appDatabaseUrl'), LOG_LEVEL: 'silent', ...env }), port: 0 };
   let builder = Test.createTestingModule({ imports: [AppModule.forRoot(config)], controllers });
   for (const [token, value] of overrides) {
     builder = builder.overrideProvider(token).useValue(value);
