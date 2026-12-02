@@ -1,3 +1,4 @@
+import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
 import { IdentityError } from '../../identity/domain/errors.js';
@@ -117,6 +118,16 @@ export class PrismaPixPaymentStore implements PixPaymentStore {
   }
 
   confirm(access: WorkspaceAccess, input: ConfirmInput, correlationId: string): Promise<ConfirmResult> {
+    return inSpan('pix.confirm', async () => {
+      const result = await this.confirmIn(access, input, correlationId);
+      markOutcome(result.kind === 'RECORDED'
+        ? { result: result.replayed ? 'REPLAYED' : result.payment.status, code: result.payment.rejectionReason, operationId: result.payment.id, modality: 'PIX_KEY' }
+        : { result: result.kind });
+      return result;
+    });
+  }
+
+  private confirmIn(access: WorkspaceAccess, input: ConfirmInput, correlationId: string): Promise<ConfirmResult> {
     return this.guard(() =>
       this.client.$transaction(async (tx): Promise<ConfirmResult> => {
         const state = await payerIn(tx, access);

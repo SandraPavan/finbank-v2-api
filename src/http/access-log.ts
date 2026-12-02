@@ -1,6 +1,8 @@
 // Log de acesso e resultado de domínio por requisição (DEV-046): uma linha `http.request` ao terminar a resposta.
 // Os módulos não registram logs (teste de arquitetura): o controller só anota o resultado aqui, e a fronteira HTTP escreve.
 import type { EventLog } from '../observability/log.js';
+import { activeSpan, markOutcome, traceIds } from '../observability/tracing.js';
+import type { Span } from '@opentelemetry/api';
 import { type HttpRequest, type HttpResponse, isApiPath } from './http-types.js';
 import { correlationIdOf, problemCodeOf } from './problem.js';
 
@@ -16,14 +18,28 @@ export interface RequestOutcome {
 // Fora do objeto da requisição: nada recebido consegue preencher estes campos.
 const OUTCOMES = new WeakMap<object, RequestOutcome>();
 const WORKSPACES = new WeakMap<object, string>();
+/** Span de servidor da requisição (DEV-047), capturado no começo, para o log e para os atributos de resultado. */
+const SERVER_SPANS = new WeakMap<object, Span>();
 
 export function noteOutcome(request: HttpRequest, outcome: RequestOutcome): void {
   OUTCOMES.set(request, outcome);
+  markOutcome({ result: outcome.result, code: outcome.code ?? null, ...(outcome.operationId === undefined ? {} : { operationId: outcome.operationId }), ...(outcome.modality === undefined ? {} : { modality: outcome.modality }), ...(outcome.count === undefined ? {} : { count: outcome.count }) }, SERVER_SPANS.get(request));
+}
+
+/** Rota declarada no span de servidor (DEV-047), chamada pela guarda de acesso, que roda em toda rota já roteada. */
+export function noteRoute(request: HttpRequest): void {
+  const route = routeOf(request);
+  const span = SERVER_SPANS.get(request);
+  if (span !== undefined && route !== 'unmatched') {
+    span.setAttribute('http.route', route);
+    span.updateName(`${request.method} ${route}`);
+  }
 }
 
 /** Workspace confirmado pela guarda de acesso (nunca o recebido sem verificação). */
 export function noteWorkspace(request: HttpRequest, workspaceId: string): void {
   WORKSPACES.set(request, workspaceId);
+  markOutcome({ workspaceId }, SERVER_SPANS.get(request));
 }
 
 type RoutedRequest = HttpRequest & { readonly route?: { readonly path?: unknown } };
@@ -42,6 +58,10 @@ export function accessLog(log: EventLog): (request: HttpRequest, response: HttpR
       return;
     }
     const started = process.hrtime.bigint();
+    const span = activeSpan();
+    if (span !== undefined) {
+      SERVER_SPANS.set(request, span);
+    }
     (response as FinishingResponse).on('finish', () => {
       const outcome = OUTCOMES.get(request);
       const status = (response as FinishingResponse).statusCode;
@@ -51,6 +71,7 @@ export function accessLog(log: EventLog): (request: HttpRequest, response: HttpR
         status,
         durationMs: Math.round(Number(process.hrtime.bigint() - started) / 1e5) / 10,
         correlationId: correlationIdOf(request),
+        ...traceIds(span),
         ...optional('workspaceId', WORKSPACES.get(request)),
         ...optional('code', outcome?.code ?? problemCodeOf(request)),
         ...optional('result', outcome?.result),

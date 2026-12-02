@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
+import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import type {
   AccountStatus,
@@ -224,11 +225,25 @@ export async function ensureContraAccount(tx: Pick<Prisma.TransactionClient, '$e
  * Erros do banco viram erros tipados; qualquer erro desfaz a transação inteira de quem chama.
  */
 export async function creditWithin(tx: Tx, raw: unknown): Promise<ExecutionResult> {
-  try {
-    return await creditInTransaction(new PrismaPaymentExecutionTransaction(tx), raw);
-  } catch (error) {
-    throw translate(error, 'ACCOUNT_NOT_FOUND');
-  }
+  return traced(async () => {
+    try {
+      return await creditInTransaction(new PrismaPaymentExecutionTransaction(tx), raw);
+    } catch (error) {
+      throw translate(error, 'ACCOUNT_NOT_FOUND');
+    }
+  });
+}
+
+/** Span `payment.execute` com tipo, resultado e código da recusa; nunca valores nem contas. */
+function traced<T>(work: () => Promise<T>): Promise<T> {
+  return inSpan('payment.execute', async () => {
+    const result = await work();
+    if (typeof result === 'object' && result !== null && 'type' in result && 'replayed' in result) {
+      const execution = result as unknown as ExecutionResult;
+      markOutcome({ result: execution.replayed ? 'REPLAYED' : 'EXECUTED', operationType: execution.type, operationId: execution.operationId });
+    }
+    return result;
+  }, (error) => (error instanceof PaymentExecutionError ? error.code : undefined));
 }
 
 /**
@@ -237,11 +252,13 @@ export async function creditWithin(tx: Tx, raw: unknown): Promise<ExecutionResul
  * (a transação inteira ou um ponto de salvamento anterior a ela).
  */
 export async function transferWithin(tx: Tx, raw: unknown): Promise<ExecutionResult> {
-  try {
-    return await transferInTransaction(new PrismaPaymentExecutionTransaction(tx), raw);
-  } catch (error) {
-    throw translate(error, 'ACCOUNT_NOT_FOUND');
-  }
+  return traced(async () => {
+    try {
+      return await transferInTransaction(new PrismaPaymentExecutionTransaction(tx), raw);
+    } catch (error) {
+      throw translate(error, 'ACCOUNT_NOT_FOUND');
+    }
+  });
 }
 
 /** Adaptador PostgreSQL/Prisma do PaymentExecution. */
@@ -249,6 +266,10 @@ export class PrismaPaymentExecutionStore implements PaymentExecutionStore {
   constructor(private readonly client: PrismaClient) {}
 
   async transaction<T>(work: (tx: PaymentExecutionTransaction) => Promise<T>): Promise<T> {
+    return traced(() => this.run(work));
+  }
+
+  private async run<T>(work: (tx: PaymentExecutionTransaction) => Promise<T>): Promise<T> {
     try {
       return await this.client.$transaction((tx) => work(new PrismaPaymentExecutionTransaction(tx)), {
         isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,

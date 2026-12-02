@@ -44,4 +44,5 @@ COPY --from=build /app/dist ./dist
 USER node
 ENV PORT=3000
 EXPOSE 3000
-CMD ["node", "dist/main.js"]
+# O preload de telemetria inicia os traces antes da aplicação (DEV-047); sem exporter por padrão.
+CMD ["node", "--import", "./dist/telemetry.js", "dist/main.js"]

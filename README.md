@@ -31,7 +31,7 @@ npm run prisma:generate       # gera o cliente Prisma em src/generated/ (ignorad
 npm run lint                  # prisma generate + ESLint (typescript-eslint com tipos), --max-warnings 0
 npm run typecheck             # prisma generate + tsc --noEmit (src, test e configs)
 npm run build                 # prisma generate + compila src/ para dist/
-npm start                     # node dist/main.js, carregando .env se existir (requer build)
+npm start                     # node --import ./dist/telemetry.js dist/main.js, carregando .env se existir (requer build)
 npm test                      # testes unitários (sem Docker)
 npm run test:integration      # integração com PostgreSQL real descartável (requer Docker em execução)
 npm run prisma:migrate:deploy # aplica migrações pendentes no banco de DATABASE_URL
@@ -59,6 +59,10 @@ Overrides em `package.json`, restritos ao pacote que puxa a versão afetada (nun
 
 Compatibilidade verificada com as suítes, `prisma validate`/`migrate deploy` e expansão de padrões do `archiver-utils`. Ao atualizar Prisma, Testcontainers ou `typescript-eslint`, remova o override correspondente se a nova versão já trouxer a dependência corrigida e confirme com `npm audit` e `npm ls effect glob minimatch`. Situação na adoção: `npm audit` sem avisos (produção e desenvolvimento). Não usar `npm audit fix`: as correções sugeridas rebaixam dependências diretas.
 
+**Exceção registrada (DEV-047, 2026-12-01):** um aviso crítico publicado no fim de novembro (GHSA-ghv9-86vm-4v8m, `cross-spawn` 7.0.6, injeção de comando no Windows, via `prisma` → `@prisma/dev` → `foreground-child`) fez o `audit:prod` falhar em qualquer mudança. A correção foi só no lockfile, para `cross-spawn` 7.1.2, dentro da faixa `^7.0.6` já declarada por `foreground-child`, sem override e sem alterar nenhuma outra versão (conferido no diff do lockfile). A 7.1.2 foi publicada em 2026-11-29, abaixo dos 7 dias da regra dos overrides; reavaliar depois de 2026-12-06 (`npm ls cross-spawn` e `npm audit`).
+
+**Traces (DEV-047):** pacotes `@opentelemetry/*` com versões exatas (ver [Traces com OpenTelemetry](#traces-com-opentelemetry-dev-047)), publicados entre 2026-10-20 e 2026-11-12.
+
 ## Configuração por ambiente
 
 Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca versionar credenciais reais.
@@ -78,6 +82,9 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
 | `LOGIN_MAX_RESTRICTION_SECONDS` | `900` | Até 86400, não menor que a inicial |
 | `EDUCATIONAL_CREDIT_MAX_PER_OPERATION` | `1000.00` | Reais com duas casas, positivo; máximo por crédito educacional |
 | `EDUCATIONAL_CREDIT_MAX_PER_ACCOUNT` | `10000.00` | Reais com duas casas, não menor que o por crédito; total acumulado de créditos por conta |
+| `TRACE_EXPORTER` | `none` | `none` ou `otlp`. Com `none`, os traces só correlacionam os logs e nada é enviado |
+| `TRACE_OTLP_ENDPOINT` | — | Obrigatória com `otlp`: URL `http(s)` para a própria máquina (`localhost`, `127.0.0.1`, `[::1]`) ou para um serviço interno do ambiente (nome sem ponto, como `otel-collector`). Destino externo, IP de rede ou credencial na URL encerram com código 1 |
+| `TRACE_SAMPLE_RATIO` | `1` | De 0 a 1 (até quatro casas): fração de traces novos amostrados quando há exportação |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` ou `silent` (desliga); nível mínimo dos logs estruturados. Inválido encerra com código 1 |
 
 ## Logs estruturados (DEV-046)
@@ -95,6 +102,19 @@ Uma linha JSON por evento na saída padrão, sem dependência nova (`src/observa
 - **Falha:** a escrita nunca lança exceção para quem registra; a linha de acesso sai depois da resposta. Com o destino falhando, operações, saldos e auditoria não mudam.
 - **Testes:** as suítes rodam com `LOG_LEVEL=silent`; `test/integration/observability/` liga os logs e varre a saída.
 - **Retenção e coleta:** só a saída padrão; coleta, retenção e painéis vêm com a stack de observabilidade.
+
+## Traces com OpenTelemetry (DEV-047)
+
+`src/telemetry.ts` é carregado antes da aplicação (`node --import ./dist/telemetry.js dist/main.js`, também no `npm start` e na imagem). A linha de comando do operador não é instrumentada.
+
+- **Automático:** span de servidor para as rotas `/api` (instrumentação HTTP) e spans de persistência do `pg` (o Prisma 7 roda pelo `@prisma/adapter-pg`; o `pg` chega por `import` e passa pelo hook de ESM do OpenTelemetry, experimental, limitado a esse pacote). A rota declarada (`http.route`) entra no span de servidor pela guarda de acesso, que roda em toda rota roteada.
+- **Domínio:** `access.authorize`, `auth.login`, `payment.execute` (tipo, resultado e código da recusa, sem valor), `pix.confirm`, `reconciliation.run` e `integrity.release`, criados nos adaptadores, na guarda e na rota de login por `src/observability/tracing.ts`. Domínio e aplicação não importam OpenTelemetry (teste de arquitetura). O resultado anotado na requisição (DEV-046) também vai para o span de servidor.
+- **Atributos por lista de permissão** (`src/observability/attribute-filter.ts`, antes de qualquer exporter): método, rota, status, `db.system.name`, `db.operation.name` e `finbank.*` (resultado, código, tipo, operação, workspace, modalidade, contagem). Saem URL, query, cabeçalhos, IP, user agent e o texto SQL; eventos (exceções com mensagem e pilha) e mensagens de status também. O recurso só traz `service.name` e o ambiente (sem argumentos do processo ou host).
+- **Propagação:** `traceparent` W3C válido continua o trace; malformado é descartado sem erro. A resposta não devolve contexto. O trace nunca participa de autorização.
+- **Logs:** o log de acesso traz `traceId` e `spanId` do span de servidor.
+- **Exportação:** desligada por padrão. Com `TRACE_EXPORTER=otlp`, envio em lote e assíncrono (`BatchSpanProcessor`, limite técnico de 2 s por envio) para o Collector do próprio ambiente; exporter fora do ar, lento ou com erro não muda respostas, saldos, lançamentos nem auditoria. Amostragem `ParentBased(TraceIdRatio(TRACE_SAMPLE_RATIO))`.
+- **Testes:** `test/unit/observability/tracing.spec.ts` (filtro, spans de domínio, configuração) e `test/integration/observability/traces.process.spec.ts` (build real num processo filho, com receptor OTLP local em `127.0.0.1` e PostgreSQL real).
+- **Coleta e painéis:** o Collector, o Tempo e o Grafana vêm com a stack de observabilidade.
 
 ## Persistência
 
@@ -560,7 +580,7 @@ DATABASE_URL=<url do dono> npm run admin -- integrity release --alias minha-turm
 - `deps`: `npm ci` com dependências de desenvolvimento;
 - `build`: `npm run build`;
 - `migrate`: `prisma migrate deploy`, com o schema engine da plataforma baixado no build e `openssl`;
-- `runtime`: `npm ci --omit=dev`, usuário `node`, `node dist/main.js`, porta 3000.
+- `runtime`: `npm ci --omit=dev`, usuário `node`, `node --import ./dist/telemetry.js dist/main.js`, porta 3000.
 
 Nenhum segredo entra na imagem: `DATABASE_URL` é fornecida quando o container roda. O `.dockerignore` exclui `node_modules`, `dist`, `src/generated`, `test`, `.env` e Git. Orquestração em `../finbank-v2-infra`.
 

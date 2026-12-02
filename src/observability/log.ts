@@ -13,6 +13,7 @@ export interface LogFields {
   readonly correlationId?: string;
   /** Preenchido a partir da DEV-047 (traces); até lá, ausente. */
   readonly traceId?: string;
+  readonly spanId?: string;
   readonly workspaceId?: string;
   readonly operationId?: string;
   readonly method?: string;
@@ -30,7 +31,7 @@ export interface LogFields {
   readonly message?: string;
 }
 
-export const TEXT_FIELDS = ['correlationId', 'traceId', 'workspaceId', 'operationId', 'method', 'route', 'result', 'code', 'modality', 'context', 'errorType', 'message'] as const;
+export const TEXT_FIELDS = ['correlationId', 'traceId', 'spanId', 'workspaceId', 'operationId', 'method', 'route', 'result', 'code', 'modality', 'context', 'errorType', 'message'] as const;
 export const NUMBER_FIELDS = ['status', 'durationMs', 'count'] as const;
 
 /** Porta do log: escrever nunca lança exceção para quem chama. */

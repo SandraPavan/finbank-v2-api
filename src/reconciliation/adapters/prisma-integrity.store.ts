@@ -1,6 +1,7 @@
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
 import type { AuditActor } from '../../audit/domain/audit.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
+import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceExclusive, lockWorkspaceUse } from '../../persistence/workspace-locks.js';
@@ -84,6 +85,16 @@ export class PrismaIntegrityStore implements IntegrityStore {
   }
 
   recordCheck(input: RecordCheckInput): Promise<RecordCheckResult> {
+    return inSpan('reconciliation.run', async () => {
+      const result = await this.recordCheckIn(input);
+      markOutcome(result.kind === 'RECORDED'
+        ? { result: result.run.consistent ? 'CONSISTENT' : 'DIVERGENT', operationId: result.run.id, workspaceId: input.workspaceId, count: result.createdHolds.length }
+        : { result: result.kind });
+      return result;
+    }, (error) => (error instanceof IntegrityError ? error.code : undefined));
+  }
+
+  private recordCheckIn(input: RecordCheckInput): Promise<RecordCheckResult> {
     return this.guard(() =>
       this.client.$transaction(async (tx): Promise<RecordCheckResult> => {
         if (input.actor.type === 'FACILITATOR' && !(await facilitatorAllowed(tx, input.actor.access.identityId, input.workspaceId))) {
@@ -114,6 +125,14 @@ export class PrismaIntegrityStore implements IntegrityStore {
   }
 
   release(input: ReleaseInput): Promise<ReleaseResult> {
+    return inSpan('integrity.release', async () => {
+      const result = await this.releaseIn(input);
+      markOutcome({ result: result.kind, workspaceId: input.workspaceId });
+      return result;
+    }, (error) => (error instanceof IntegrityError ? error.code : undefined));
+  }
+
+  private releaseIn(input: ReleaseInput): Promise<ReleaseResult> {
     return this.guard(() =>
       this.client.$transaction(async (tx): Promise<ReleaseResult> => {
         const { workspaceId, target } = input;

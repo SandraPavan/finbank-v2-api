@@ -59,7 +59,12 @@ describe('guarda de simulação: dependências e configuração', () => {
   it('dependências de produção travadas na lista revisada (DEV-037)', () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
     expect(Object.keys(manifest.dependencies).sort()).toEqual([
-      '@nestjs/common', '@nestjs/core', '@nestjs/platform-express', '@prisma/adapter-pg', '@prisma/client', 'reflect-metadata', 'rxjs',
+      '@nestjs/common', '@nestjs/core', '@nestjs/platform-express',
+      // Traces (DEV-047): SDK, instrumentações e exporter OTLP, que só aceita o Collector do próprio ambiente (TRACE_OTLP_ENDPOINT).
+      '@opentelemetry/api', '@opentelemetry/context-async-hooks', '@opentelemetry/core', '@opentelemetry/exporter-trace-otlp-http',
+      '@opentelemetry/instrumentation', '@opentelemetry/instrumentation-http', '@opentelemetry/instrumentation-pg',
+      '@opentelemetry/resources', '@opentelemetry/sdk-trace', '@opentelemetry/semantic-conventions',
+      '@prisma/adapter-pg', '@prisma/client', 'reflect-metadata', 'rxjs',
     ]);
   });
 
@@ -78,15 +83,15 @@ describe('guarda de simulação: dependências e configuração', () => {
     expect([...read].sort()).toEqual([
       'COOKIE_TRANSPORT', 'DATABASE_URL', 'EDUCATIONAL_CREDIT_MAX_PER_ACCOUNT', 'EDUCATIONAL_CREDIT_MAX_PER_OPERATION', 'FINBANK_ENVIRONMENT',
       'LOGIN_MAX_ATTEMPTS', 'LOGIN_MAX_RESTRICTION_SECONDS', 'LOGIN_RESTRICTION_SECONDS', 'LOGIN_WINDOW_MINUTES', 'LOG_LEVEL', 'PORT',
-      'SESSION_ABSOLUTE_MINUTES', 'SESSION_IDLE_MINUTES', 'TEMPORARY_CREDENTIAL_HOURS',
+      'SESSION_ABSOLUTE_MINUTES', 'SESSION_IDLE_MINUTES', 'TEMPORARY_CREDENTIAL_HOURS', 'TRACE_EXPORTER', 'TRACE_OTLP_ENDPOINT', 'TRACE_SAMPLE_RATIO',
     ]);
   });
 
   it('process.env só é lido inteiro na entrada da API e, por nome, em variáveis revisadas', () => {
     const whole = files.filter((f) => /process\.env(?![.[\w])/.test(f.text)).map((f) => f.path);
-    expect(whole).toEqual(['main.ts']);
+    expect(whole).toEqual(['main.ts', 'telemetry.ts']);
     const named = files.flatMap((f) => [...f.text.matchAll(/process\.env(?:\.([A-Za-z_]\w*)|\[['"]([^'"]+)['"]\])/g)].map((m) => `${f.path}:${m[1] ?? m[2] ?? ''}`)).sort();
-    expect(named).toEqual(['admin.ts:DATABASE_URL', 'admin.ts:TEMPORARY_CREDENTIAL_HOURS', 'healthcheck.ts:PORT']);
+    expect(named).toEqual(['admin.ts:DATABASE_URL', 'admin.ts:TEMPORARY_CREDENTIAL_HOURS', 'healthcheck.ts:PORT', 'telemetry.ts:FINBANK_ENVIRONMENT']);
   });
 
   it('nenhum nome de variável ou constante sugere integração externa', () => {

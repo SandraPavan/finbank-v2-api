@@ -3,6 +3,7 @@ import { AuthenticationAccess } from '../../http/access-policy.js';
 import { parseNoBody, parseTextFields } from '../../http/body.js';
 import type { HttpRequest, HttpResponse } from '../../http/http-types.js';
 import { correlationIdOf, ProblemError } from '../../http/problem.js';
+import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { AuthenticationService } from '../application/authentication.service.js';
 import { LimitedAuthenticationService } from '../application/limited-authentication.service.js';
 import { RandomSessionSecrets } from '../adapters/random-session-secrets.js';
@@ -173,7 +174,11 @@ export class AuthenticationController {
     const cookies = this.context.read(request);
     const previous = await this.context.current(cookies);
     this.context.requireCsrf(request, previous?.secret ?? cookies.preauth);
-    const opened = await attempt();
+    const opened = await inSpan('auth.login', async () => {
+      const done = await attempt();
+      markOutcome({ result: 'OPENED' });
+      return done;
+    }, (error) => (error instanceof AuthenticationError ? error.code : undefined));
     if (previous !== null) {
       // Uma identidade por contexto: a sessão anterior deste contexto termina.
       await this.auth.logout(previous.secret);

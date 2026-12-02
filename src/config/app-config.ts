@@ -46,6 +46,16 @@ export interface AppConfig {
   readonly educationalCredit: EducationalCreditLimits;
   /** Nível mínimo dos logs estruturados (DEV-046); `silent` desliga. */
   readonly logLevel: LogLevel;
+  /** Traces (DEV-047): exportação desligada por padrão. */
+  readonly trace: TraceConfig;
+}
+
+export interface TraceConfig {
+  readonly exporter: 'none' | 'otlp';
+  /** Só com `otlp`: Collector do próprio ambiente (loopback ou nome de serviço sem ponto). */
+  readonly endpoint: string | null;
+  /** Fração de traces novos amostrados quando há exportação, de 0 a 1. */
+  readonly sampleRatio: number;
 }
 
 export class InvalidConfigError extends Error {
@@ -69,6 +79,7 @@ export function loadAppConfig(env: Readonly<Record<string, string | undefined>>)
     temporaryCredentialHours: parseInteger('TEMPORARY_CREDENTIAL_HOURS', env['TEMPORARY_CREDENTIAL_HOURS'], 24, 168),
     educationalCredit: parseCreditLimits(env),
     logLevel: parseLogLevel(env['LOG_LEVEL']),
+    trace: loadTraceConfig(env),
   };
 }
 
@@ -118,6 +129,42 @@ function parseLoginLimits(env: Readonly<Record<string, string | undefined>>): Lo
     throw new InvalidConfigError('LOGIN_MAX_RESTRICTION_SECONDS', 'deve ser maior ou igual a LOGIN_RESTRICTION_SECONDS');
   }
   return limits;
+}
+
+/** Destinos aceitos: a própria máquina ou um serviço da rede interna do ambiente (nome sem ponto, como no Compose). */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const SERVICE_NAME = /^[a-z][a-z0-9-]{0,62}$/;
+
+/**
+ * Configuração dos traces, lida também pelo preload de telemetria antes do NestJS. O destino nunca é externo (RNF-14):
+ * não há provedor, credencial nem domínio público aceitos. A mensagem de erro nunca repete o valor recebido.
+ */
+export function loadTraceConfig(env: Readonly<Record<string, string | undefined>>): TraceConfig {
+  const exporter = env['TRACE_EXPORTER'] ?? 'none';
+  if (exporter !== 'none' && exporter !== 'otlp') {
+    throw new InvalidConfigError('TRACE_EXPORTER', "deve ser 'none' ou 'otlp'");
+  }
+  const rawRatio = env['TRACE_SAMPLE_RATIO'];
+  const sampleRatio = rawRatio === undefined ? 1 : /^(0(\.[0-9]{1,4})?|1(\.0{1,4})?)$/.test(rawRatio) ? Number(rawRatio) : Number.NaN;
+  if (Number.isNaN(sampleRatio)) {
+    throw new InvalidConfigError('TRACE_SAMPLE_RATIO', 'deve ser um número de 0 a 1, com até quatro casas');
+  }
+  const rawEndpoint = env['TRACE_OTLP_ENDPOINT'];
+  if (exporter === 'none') {
+    return { exporter, endpoint: null, sampleRatio };
+  }
+  const expectation = 'deve ser uma URL http(s) para a própria máquina ou para um serviço interno do ambiente (nome sem ponto)';
+  let url: URL;
+  try {
+    url = new URL(rawEndpoint ?? '');
+  } catch {
+    throw new InvalidConfigError('TRACE_OTLP_ENDPOINT', expectation);
+  }
+  const local = LOCAL_HOSTS.has(url.hostname) || SERVICE_NAME.test(url.hostname);
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !local || url.username !== '' || url.password !== '') {
+    throw new InvalidConfigError('TRACE_OTLP_ENDPOINT', expectation);
+  }
+  return { exporter, endpoint: url.toString(), sampleRatio };
 }
 
 function parseLogLevel(raw: string | undefined): LogLevel {

@@ -554,8 +554,26 @@ describe('arquitetura dos logs (DEV-046)', () => {
   });
 
   it('só a raiz, a fronteira HTTP, a guarda de acesso e o health usam o log; os módulos de domínio, não', () => {
-    const users = files.filter((f) => !f.path.startsWith('observability/') && imports(f.text).some((s) => /\/observability\//.test(s))).map((f) => f.path).sort();
-    expect(users).toEqual(['app.module.ts', 'config/app-config.ts', 'health/health.service.ts', 'http/access-log.ts', 'http/configure-http.ts', 'http/problem.filter.ts', 'main.ts']);
+    const users = files
+      .filter((f) => !f.path.startsWith('observability/') && imports(f.text).some((s) => /\/observability\/(log|json-log|nest-log|observability\.module)\.js$/.test(s)))
+      .map((f) => f.path)
+      .sort();
+    expect(users).toEqual(['app.module.ts', 'config/app-config.ts', 'health/health.service.ts', 'http/access-log.ts', 'http/configure-http.ts', 'http/problem.filter.ts', 'main.ts', 'telemetry.ts']);
+  });
+
+  it('spans (DEV-047): domínio e aplicação nunca usam a telemetria; só adaptadores, rotas, a guarda e o preload', () => {
+    const users = files.filter((f) => imports(f.text).some((s) => /\/observability\/tracing\.js$|^@opentelemetry\//.test(s)) && !f.path.startsWith('observability/')).map((f) => f.path).sort();
+    expect(users).toEqual([
+      'access/http/access.guard.ts', 'authentication/http/authentication.controller.ts', 'http/access-log.ts',
+      'payment-execution/adapters/prisma-payment-execution.store.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts',
+      'reconciliation/adapters/prisma-integrity.store.ts', 'telemetry.ts',
+    ]);
+    expect(users.filter((p) => /\/(domain|application)\//.test(p))).toEqual([]);
+  });
+
+  it('só o preload inicia o SDK, registra instrumentações e cria exporter', () => {
+    const sdk = files.filter((f) => imports(f.text).some((s) => /^@opentelemetry\/(sdk-trace|exporter-|instrumentation|context-async-hooks|resources|core)/.test(s))).map((f) => f.path).sort();
+    expect(sdk).toEqual(['observability/attribute-filter.ts', 'telemetry.ts']);
   });
 
   it('a anotação de resultado só é usada pelos controllers (pasta http) e pela guarda de acesso', () => {
@@ -566,7 +584,7 @@ describe('arquitetura dos logs (DEV-046)', () => {
   it('o log estruturado não depende de módulos da aplicação', () => {
     for (const file of files.filter((f) => f.path.startsWith('observability/'))) {
       for (const spec of imports(file.text)) {
-        expect(spec, file.path).toMatch(/^\.\/|^@nestjs\/common$/);
+        expect(spec, file.path).toMatch(/^\.\/|^@nestjs\/common$|^@opentelemetry\/(api|sdk-trace)$/);
       }
     }
   });
