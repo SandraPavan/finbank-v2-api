@@ -7,6 +7,7 @@ import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import { expireAuthorizationsWithin } from '../../pix-automatic/adapters/prisma-pix-automatic-authorization.store.js';
+import { syncOccurrencesWithin } from '../../pix-automatic/adapters/prisma-pix-automatic-occurrence.store.js';
 import type { ClockPublishResult, ClockState, SimulationClockStore } from '../application/simulation-clock.service.js';
 import { type BusinessDate, CLOCK_TIME_ZONE, parseBusinessDate } from '../domain/business-date.js';
 
@@ -77,7 +78,10 @@ export class PrismaSimulationClockStore implements SimulationClockStore {
               changed: true,
               correlationId,
             });
-            // Autorizações de PIX Automático vencidas pela nova data expiram; retroceder não reativa nada.
+            // PIX Automático pela nova data, nesta ordem: competências geradas e elegibilidade atualizada (DEV-055) antes da
+            // expiração, para um salto além da data final ainda gerar as competências válidas (D46); depois, as
+            // autorizações vencidas expiram. Retroceder não reativa nada nem remove ocorrências.
+            await syncOccurrencesWithin(tx, access.workspaceId, { date, revision }, correlationId);
             await expireAuthorizationsWithin(tx, access.workspaceId, date, correlationId);
             return 'PUBLISHED' as const;
           },

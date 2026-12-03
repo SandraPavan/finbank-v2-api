@@ -136,6 +136,17 @@ enum PixAutomaticActor {
   @@map("pix_automatic_actor")
 }
 
+enum PixAutomaticOccurrenceStatus {
+  SCHEDULED
+  DUE
+  PROCESSING
+  COMPLETED
+  REJECTED
+  CANCELLED
+
+  @@map("pix_automatic_occurrence_status")
+}
+
 enum PixPaymentRejection {
   RECIPIENT_CHANGED
   SELF_TRANSFER
@@ -740,10 +751,34 @@ model PixAutomaticAuthorization {
   receiver             CustomerAccount    @relation("PixAutomaticReceiver", fields: [receiverIdentityId, workspaceId, receiverAccountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_authorization_receiver_fkey")
   payer                CustomerAccount    @relation("PixAutomaticPayer", fields: [payerIdentityId, workspaceId, payerAccountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_authorization_payer_fkey")
   payerKey             PixKey             @relation(fields: [workspaceId, payerKeyId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_authorization_payer_key_fkey")
+  occurrences          PixAutomaticOccurrence[]
 
+  @@unique([workspaceId, id], map: "pix_automatic_authorization_workspace_id_key")
   @@unique([workspaceId, receiverIdentityId, idempotencyKey], map: "pix_automatic_authorization_idempotency_key")
   @@index([workspaceId, receiverIdentityId, createdAt(sort: Desc), id(sort: Desc)], map: "pix_automatic_authorization_receiver_list_idx")
   @@index([workspaceId, payerIdentityId, createdAt(sort: Desc), id(sort: Desc)], map: "pix_automatic_authorization_payer_list_idx")
   @@index([workspaceId, status], map: "pix_automatic_authorization_status_idx")
   @@map("pix_automatic_authorization")
+}
+
+model PixAutomaticOccurrence {
+  id                   String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId          String                       @map("workspace_id") @db.Uuid
+  authorizationId      String                       @map("authorization_id") @db.Uuid
+  competence           String                       @db.Char(7)
+  dueDate              DateTime                     @map("due_date") @db.Date
+  amountCents          BigInt                       @map("amount_cents")
+  status               PixAutomaticOccurrenceStatus
+  statusChangedBy      PixAutomaticActor?           @map("status_changed_by")
+  createdClockRevision Int                          @map("created_clock_revision")
+  createdAt            DateTime                     @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  statusChangedAt      DateTime?                    @map("status_changed_at") @db.Timestamptz(3)
+  amountChangedAt      DateTime?                    @map("amount_changed_at") @db.Timestamptz(3)
+  authorization        PixAutomaticAuthorization    @relation(fields: [workspaceId, authorizationId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_occurrence_authorization_fkey")
+
+  @@unique([workspaceId, authorizationId, competence], map: "pix_automatic_occurrence_competence_key")
+  @@index([workspaceId, authorizationId, dueDate(sort: Desc), id(sort: Desc)], map: "pix_automatic_occurrence_authorization_list_idx")
+  @@index([workspaceId, dueDate(sort: Desc), id(sort: Desc)], map: "pix_automatic_occurrence_workspace_list_idx")
+  @@index([workspaceId, status, dueDate], map: "pix_automatic_occurrence_status_idx")
+  @@map("pix_automatic_occurrence")
 }

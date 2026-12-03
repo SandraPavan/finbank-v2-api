@@ -117,7 +117,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
           return [{ path: `${base}/${path}`, policy }];
         }),
       );
-      expect(routes).toHaveLength(61);
+      expect(routes).toHaveLength(65);
       for (const { path, policy } of routes) {
         expect(policy, path).toBeDefined();
         expect(policy?.kind === 'PROFILE' && policy.workspace, path).toBe(path.includes(':workspaceId'));
@@ -321,6 +321,8 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
       'delete /api/v1/facilitator/workspaces/{workspaceId}/enrollment-code': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/clock': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'patch /api/v1/facilitator/workspaces/{workspaceId}/clock': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      'get /api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      'post /api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/account': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/account/statement': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
@@ -433,7 +435,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
               ? [requestId]
               : /flags|clock|enrollment|onboarding-policy|reconciliations/.test(path)
                 ? [target.workspaceId ?? '-']
-                : path.endsWith('/integrity-holds')
+                : path.endsWith('/integrity-holds') || /pix\/automatic|scheduler/.test(path)
                 ? []
                 : [target.workspaceId ?? '-', target.alias ?? '-'];
           for (const mark of marks) {

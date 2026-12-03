@@ -554,7 +554,7 @@ O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a me
 
 ## Autorização de PIX Automático (DEV-054)
 
-`src/pix-automatic/`: autorização de recorrência mensal entre dois clientes do mesmo workspace. Não movimenta saldo: ocorrências, worker e execução vêm depois.
+`src/pix-automatic/`: autorização de recorrência mensal entre dois clientes do mesmo workspace. Não movimenta saldo: as ocorrências estão na seção seguinte; worker e execução vêm depois.
 
 | Rota (só cliente; workspace e parte vêm da sessão) | Resultado |
 |---|---|
@@ -574,6 +574,26 @@ O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a me
 - **Banco (`20261215000000_pix_automatic_authorization`):** tabela `pix_automatic_authorization` com restrições de forma, unicidade da idempotência por recebedor, gatilho de criação (nasce `PENDING`, chave do pagador), gatilho de ciclo de vida (só as transições permitidas, termos imutáveis, limite só na aprovação, instante da mudança gravado pelo banco, sem remoção também para o dono). A execução lê, insere e atualiza só `status`, `approved_limit_cents` e `status_changed_by`.
 - **Auditoria e sigilo:** `PIX_AUTOMATIC_AUTHORIZATION_REQUEST`, `_APPROVE`, `_REJECT`, `_CANCEL` e `_EXPIRE`, só com identificadores. Nada de chave, CPF, e-mail, nome, descrição ou valores em logs, spans, erros ou auditoria.
 
+## Ocorrências de PIX Automático (DEV-055)
+
+Uma ocorrência por competência mensal (`YYYY-MM`) de cada autorização `ACTIVE`. Não processa nem movimenta saldo: worker e execução vêm depois.
+
+| Rota | Resultado |
+|---|---|
+| `GET /api/v1/pix/automatic/authorizations/{authorizationId}/occurrences?status=&limit=&cursor=` | Recebedor e pagador: `{ items, nextCursor }`, do vencimento mais recente para o mais antigo; quem não é parte, 404 |
+| `PATCH /api/v1/pix/automatic/occurrences/{occurrenceId}/amount` com `{ amount }` | Recebedor: novo valor enquanto `SCHEDULED` ou `DUE`, até o limite aprovado (acima, 422 `PIX_AUTOMATIC_AMOUNT_ABOVE_LIMIT`); o mesmo valor devolve 200 sem gravar; pagador 403; cancelada 409 `INVALID_STATE_TRANSITION` |
+| `GET /api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences?status=&limit=&cursor=` | Facilitador vinculado: ocorrências do workspace, só identificadores, competência, vencimento, valor e estado |
+| `POST /api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan` | Facilitador vinculado: gera e atualiza a elegibilidade agora pela data vigente; `{ generated, due, scheduled }`; workspace arquivado, 409 |
+
+- **Vencimento:** o dia de vencimento da autorização; no mês sem esse dia, o último dia do mês (dia 31 → 28 ou 29 de fevereiro, 30 de abril). O dia guardado na autorização não muda.
+- **Geração (D44, D45):** na aprovação, a cada mudança do relógio e na varredura, todas as competências com vencimento até a data simulada e mais a primeira futura. A primeira competência é a do primeiro vencimento igual ou posterior à data inicial; nenhuma vence depois da data final. Num salto de vários meses, uma por competência, sem consolidar. A restrição única `(workspace_id, authorization_id, competence)` impede duplicata, também sob concorrência, e não há substituta na competência de uma cancelada (D39).
+- **Elegibilidade (D38):** `SCHEDULED` vira `DUE` na data do vencimento; um retrocesso do relógio para antes do vencimento leva `DUE` de volta a `SCHEDULED`. Nada é removido e um novo avanço não duplica.
+- **Validade (D46):** cancelar a autorização cancela, na mesma transação, as ocorrências `SCHEDULED` e `DUE`, com a parte que cancelou. A expiração pela data final não cancela: as ocorrências com vencimento até a data final continuam `SCHEDULED`/`DUE` e ajustáveis. Na mudança do relógio, as competências são geradas antes da expiração. Não há cancelamento avulso de ocorrência (D47).
+- **Concorrência:** todas as operações seguem a ordem workspace → trava do relógio → linhas. A varredura trava as autorizações `ACTIVE` em modo compartilhado; o cancelamento, em modo exclusivo; o ajuste trava a linha da ocorrência.
+- **Volume:** a geração é feita numa única inserção por transação. Um salto de 2027 a 2099 com 20 autorizações (17.520 ocorrências) cabe na transação do relógio, medido nos testes de integração.
+- **Banco (`20261216000000_pix_automatic_occurrence`):** tabela `pix_automatic_occurrence` com forma (valor positivo, competência igual ao mês do vencimento), gatilho de criação (só para autorização `ACTIVE`, valor até o limite) e de ciclo de vida (`SCHEDULED ↔ DUE`, `SCHEDULED | DUE → CANCELLED`; valor só antes do processamento e até o limite; competência e vencimento imutáveis; instantes pelo banco; sem remoção, também para o dono). Os estados `PROCESSING`, `COMPLETED` e `REJECTED` existem no enum, mas o gatilho os recusa até a história que os usar. A execução atualiza só `status`, `amount_cents` e `status_changed_by`.
+- **Auditoria e sigilo:** `PIX_AUTOMATIC_OCCURRENCE_GENERATE` (uma por autorização por geração, pelo sistema, com o `correlationId` da aprovação, da mudança do relógio ou da varredura), `PIX_AUTOMATIC_OCCURRENCE_ADJUST` e `PIX_AUTOMATIC_SCHEDULER_RESCAN`, só com identificadores. A mudança de elegibilidade não tem auditoria própria: a mudança do relógio já é auditada, e a linha guarda estado e instante.
+
 ## Relógio simulado (DEV-025)
 
 `src/simulation-clock/`: data de negócio por workspace (`YYYY-MM-DD`), independente do tempo real e sem conversão de fuso.
@@ -582,7 +602,7 @@ O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a me
 - **Rotas:** `GET` e `PATCH /api/v1/facilitator/workspaces/{workspaceId}/clock`, só para facilitador vinculado. A resposta traz `workspaceId`, `date`, `revision` e `timeZone`.
 - `PATCH` recebe `{ "baseRevision": n, "date": "YYYY-MM-DD" }`. Base diferente da vigente: 409 `CLOCK_CONFLICT`. Data inexistente, fora do formato ou fora de `2000-01-01`–`2099-12-31`: 422 `CLOCK_DATE_INVALID`, sem eco. Corpo fora do formato: 400. Workspace arquivado: 409 `WORKSPACE_ARCHIVED` (a consulta continua). Avançar e retroceder são aceitos, sem limite de passo; a mesma data vigente não grava nada.
 - Cada alteração grava a revisão seguinte (tabela `simulation_clock_revision`, só inserção também para o dono) e a auditoria `SIMULATION_CLOCK_CHANGE` na mesma transação; o vínculo é reconferido nela, e a trava compartilhada `finbank:workspace:<id>` (`src/persistence/workspace-locks.ts`, a mesma da execução financeira) serializa com o futuro arquivamento.
-- **Leitura por outros módulos:** `SimulationClockService.today(workspaceId)` devolve `{ date, revision }`; quem usar a data registra a revisão. Desde a DEV-054, a alteração também pega a trava exclusiva do relógio e expira, na mesma transação, as autorizações de PIX Automático vencidas pela nova data. Autenticação, sessões, credenciais temporárias, limite de tentativas e auditoria seguem o tempo real.
+- **Leitura por outros módulos:** `SimulationClockService.today(workspaceId)` devolve `{ date, revision }`; quem usar a data registra a revisão. Desde a DEV-054, a alteração também pega a trava exclusiva do relógio e, na mesma transação, gera as competências e atualiza a elegibilidade das ocorrências de PIX Automático (DEV-055) e depois expira as autorizações vencidas pela nova data. Autenticação, sessões, credenciais temporárias, limite de tentativas e auditoria seguem o tempo real.
 
 ## Papéis no banco (DEV-012)
 

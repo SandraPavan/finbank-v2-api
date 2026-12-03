@@ -11,6 +11,7 @@ import {
   LIST_DEFAULT_LIMIT as AUTHORIZATION_LIST_DEFAULT_LIMIT,
   LIST_MAX_LIMIT as AUTHORIZATION_LIST_MAX_LIMIT,
 } from '../pix-automatic/domain/authorization.js';
+import { OCCURRENCE_STATUSES } from '../pix-automatic/domain/occurrence.js';
 import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
@@ -875,6 +876,66 @@ export const OPENAPI_DOCUMENT = {
       'PixAutomaticNoData',
       [],
     ),
+    '/api/v1/pix/automatic/authorizations/{authorizationId}/occurrences': {
+      get: {
+        operationId: 'listOwnPixAutomaticOccurrences',
+        summary: 'Ocorrências da autorização, uma por competência, do vencimento mais recente para o mais antigo; para recebedor e pagador',
+        security: SESSION_SECURITY,
+        parameters: [
+          { $ref: '#/components/parameters/AuthorizationId' },
+          { $ref: '#/components/parameters/AuthorizationLimit' },
+          { $ref: '#/components/parameters/HistoryCursor' },
+          { $ref: '#/components/parameters/OccurrenceStatusFilter' },
+        ],
+        responses: {
+          200: { description: 'Página de ocorrências', headers: CORRELATION, content: json('PixAutomaticOccurrencePage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/pix/automatic/occurrences/{occurrenceId}/amount': {
+      patch: {
+        operationId: 'adjustPixAutomaticOccurrenceAmount',
+        summary: 'Ajuste do valor de uma competência pelo recebedor, enquanto SCHEDULED ou DUE, até o limite aprovado pelo pagador; o mesmo valor devolve o estado atual sem gravar; não movimenta saldo',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/OccurrenceId' }, ...CSRF_PARAMETER],
+        requestBody: { required: true, content: json('PixAutomaticAmountAdjustment') },
+        responses: {
+          200: { description: 'Ocorrência com o valor vigente', headers: CORRELATION, content: json('PixAutomaticOccurrence') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'INVALID_STATE_TRANSITION', 'PIX_AUTOMATIC_AMOUNT_ABOVE_LIMIT'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences': {
+      get: {
+        operationId: 'listWorkspacePixAutomaticOccurrences',
+        summary: 'Ocorrências de PIX Automático do workspace, do vencimento mais recente para o mais antigo, com estado e cursor; somente leitura',
+        security: SESSION_SECURITY,
+        parameters: [
+          { $ref: '#/components/parameters/WorkspaceId' },
+          { $ref: '#/components/parameters/AuthorizationLimit' },
+          { $ref: '#/components/parameters/HistoryCursor' },
+          { $ref: '#/components/parameters/OccurrenceStatusFilter' },
+        ],
+        responses: {
+          200: { description: 'Página de ocorrências', headers: CORRELATION, content: json('PixAutomaticOccurrencePage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan': {
+      post: {
+        operationId: 'rescanPixAutomaticOccurrences',
+        summary: 'Varredura controlada: gera as competências devidas e atualiza a elegibilidade pela data simulada vigente, sem processar nem movimentar saldo; repetir não duplica',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, ...CSRF_PARAMETER],
+        requestBody: { required: false, content: json('PixAutomaticNoData') },
+        responses: {
+          200: { description: 'Quantidades geradas e que mudaram de elegibilidade', headers: CORRELATION, content: json('PixAutomaticRescan') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED'),
+        },
+      },
+    },
     '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys': {
       get: {
         operationId: 'listCustomerPixKeys',
@@ -1005,6 +1066,19 @@ export const OPENAPI_DOCUMENT = {
         in: 'query',
         required: false,
         schema: { type: 'string', enum: [...AUTHORIZATION_STATUSES] },
+      },
+      OccurrenceId: {
+        name: 'occurrenceId',
+        in: 'path',
+        required: true,
+        description: 'De autorização de que o cliente não é parte, inexistente ou malformado: o mesmo 404',
+        schema: { type: 'string', format: 'uuid' },
+      },
+      OccurrenceStatusFilter: {
+        name: 'status',
+        in: 'query',
+        required: false,
+        schema: { type: 'string', enum: [...OCCURRENCE_STATUSES] },
       },
       PaymentId: {
         name: 'paymentId',
@@ -1284,7 +1358,7 @@ export const OPENAPI_DOCUMENT = {
           description: { type: 'string', minLength: 1, maxLength: DESCRIPTION_MAX_LENGTH, description: 'Sem espaços nas pontas e sem caracteres de controle' },
           defaultAmount: { ...MONEY, description: 'Valor padrão de cada competência, maior que zero' },
           suggestedLimit: { ...MONEY, description: 'Limite proposto ao pagador; não menor que o valor padrão' },
-          dueDay: { type: 'integer', minimum: 1, maximum: 31, description: 'Dia de vencimento; em mês sem esse dia, o último dia do mês (ocorrências, história seguinte)' },
+          dueDay: { type: 'integer', minimum: 1, maximum: 31, description: 'Dia de vencimento; em mês sem esse dia, a ocorrência vence no último dia do mês' },
           startDate: { ...BUSINESS_DATE, description: 'Data simulada inicial, não anterior à data simulada vigente; sem decisão até ela, a solicitação expira' },
           endDate: { type: ['string', 'null'], pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$', description: 'Data simulada final opcional, não anterior à inicial; depois dela a autorização expira' },
         },
@@ -1293,6 +1367,31 @@ export const OPENAPI_DOCUMENT = {
         approvedLimit: { ...MONEY, description: 'Limite aprovado pelo pagador, entre o valor padrão e o limite sugerido' },
       }),
       PixAutomaticNoData: { type: 'object', additionalProperties: false, maxProperties: 0 },
+      PixAutomaticAmountAdjustment: fields({
+        amount: { ...MONEY, description: 'Novo valor da competência, maior que zero e até o limite aprovado' },
+      }),
+      PixAutomaticOccurrence: fields({
+        occurrenceId: { type: 'string', format: 'uuid' },
+        authorizationId: { type: 'string', format: 'uuid' },
+        competence: { type: 'string', pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'Mês de referência (YYYY-MM); uma única ocorrência por competência' },
+        dueDate: { ...BUSINESS_DATE, description: 'Dia original de vencimento, ou o último dia do mês sem esse dia' },
+        amount: MONEY,
+        currency: { type: 'string', enum: ['BRL'] },
+        status: { type: 'string', enum: [...OCCURRENCE_STATUSES], description: 'SCHEDULED antes do vencimento, DUE a partir dele pela data simulada; CANCELLED com a autorização' },
+        statusChangedBy: { type: ['string', 'null'], enum: [...AUTHORIZATION_ACTORS, null], description: 'SYSTEM na mudança de elegibilidade; a parte que cancelou a autorização; null desde a geração' },
+        createdAt: { type: 'string', format: 'date-time' },
+        statusChangedAt: { type: ['string', 'null'], format: 'date-time' },
+        amountChangedAt: { type: ['string', 'null'], format: 'date-time' },
+      }),
+      PixAutomaticOccurrencePage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticOccurrence' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
+      }),
+      PixAutomaticRescan: fields({
+        generated: { type: 'integer', minimum: 0 },
+        due: { type: 'integer', minimum: 0, description: 'SCHEDULED que passaram a DUE' },
+        scheduled: { type: 'integer', minimum: 0, description: 'DUE que voltaram a SCHEDULED depois de um retrocesso' },
+      }),
       PixAutomaticAuthorizationPage: fields({
         items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticAuthorization' } },
         nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },

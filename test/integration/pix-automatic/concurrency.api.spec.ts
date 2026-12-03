@@ -26,7 +26,9 @@ describe('decisões concorrentes (PostgreSQL real)', () => {
   const act = (browser: Browser, id: string, action: 'approve' | 'reject' | 'cancel', limit = '15.00') =>
     browser.api('POST', `/pix/automatic/authorizations/${id}/${action}`, action === 'approve' ? { approvedLimit: limit } : {});
   const transitions = async (id: string) =>
-    (await h.db.client.auditRecord.findMany({ where: { resourceId: id, operation: { not: 'PIX_AUTOMATIC_AUTHORIZATION_REQUEST' } } })).length;
+    (await h.db.client.auditRecord.findMany({
+      where: { resourceId: id, operation: { startsWith: 'PIX_AUTOMATIC_AUTHORIZATION_', not: 'PIX_AUTOMATIC_AUTHORIZATION_REQUEST' } },
+    })).length;
   const ok = (replies: Reply[]) => replies.filter((r) => r.status === 200).length;
 
   beforeAll(async () => {

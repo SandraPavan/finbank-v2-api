@@ -4,10 +4,9 @@ import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { inSpan, markOutcome } from '../../observability/tracing.js';
-import { clockWithin, lockClockShared } from '../../persistence/clock-locks.js';
+import { lockClockShared } from '../../persistence/clock-locks.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
-import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
-import { type BusinessDate, parseBusinessDate } from '../../simulation-clock/domain/business-date.js';
+import type { BusinessDate } from '../../simulation-clock/domain/business-date.js';
 import type {
   CreateInput,
   CreateResult,
@@ -26,6 +25,8 @@ import {
   expiresOn,
   type ListPosition,
 } from '../domain/authorization.js';
+import { cancelOpenOccurrencesWithin, syncOccurrencesWithin } from './prisma-pix-automatic-occurrence.store.js';
+import { businessDate, customerIn, todayIn } from './transaction-checks.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -82,14 +83,6 @@ function authorizationQuery(workspaceId: string, identityId: string, condition: 
        AND ${condition}`;
 }
 
-function businessDate(raw: string): BusinessDate {
-  try {
-    return parseBusinessDate(raw);
-  } catch {
-    throw new IdentityError('ACCESS_CHECK_FAILED');
-  }
-}
-
 function toAuthorization(row: AuthorizationRow): StoredAuthorization {
   const status = AUTHORIZATION_STATUSES.find((known) => known === row.status);
   const changedBy = row.statusChangedBy === null ? null : AUTHORIZATION_ACTORS.find((known) => known === row.statusChangedBy);
@@ -122,29 +115,6 @@ async function readAuthorization(tx: Tx, access: WorkspaceAccess, id: string): P
     throw new IdentityError('ACCESS_CHECK_FAILED');
   }
   return toAuthorization(row);
-}
-
-/** Cliente ativo do workspace e workspace ativo, reconferidos na transação. */
-async function customerIn(tx: Tx, access: WorkspaceAccess): Promise<'OK' | 'DENIED' | 'ARCHIVED'> {
-  const allowed = await tx.$queryRaw<unknown[]>`
-    SELECT 1 AS "ok" FROM "user_identity"
-     WHERE "id" = ${access.identityId}::uuid AND "status" = 'ACTIVE' AND "profile" = 'CUSTOMER' AND "workspace_id" = ${access.workspaceId}::uuid`;
-  if (allowed.length !== 1) {
-    return 'DENIED';
-  }
-  await lockWorkspaceUse(tx, access.workspaceId);
-  const [workspace] = await tx.$queryRaw<{ status: string }[]>`
-    SELECT "status"::text AS "status" FROM "workspace" WHERE "id" = ${access.workspaceId}::uuid`;
-  return workspace?.status === 'ACTIVE' ? 'OK' : 'ARCHIVED';
-}
-
-/** Data simulada vigente lida na transação, depois da trava do relógio. */
-async function todayIn(tx: Tx, workspaceId: string): Promise<{ date: BusinessDate; revision: number }> {
-  const clock = await clockWithin(tx, workspaceId);
-  if (clock === null) {
-    throw new IdentityError('ACCESS_CHECK_FAILED');
-  }
-  return { date: businessDate(clock.date), revision: clock.revision };
 }
 
 /**
@@ -382,6 +352,13 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
           changed: true,
           correlationId,
         });
+        // Efeitos nas ocorrências, na mesma transação (DEV-055): a aprovação gera as competências; o cancelamento
+        // cancela as ainda não processadas (D46).
+        if (decision.status === 'ACTIVE') {
+          await syncOccurrencesWithin(tx, access.workspaceId, today, correlationId, authorizationId);
+        } else if (decision.status === 'CANCELLED') {
+          await cancelOpenOccurrencesWithin(tx, access.workspaceId, authorizationId, decision.actor);
+        }
         return { kind: 'RECORDED', authorization: await readAuthorization(tx, access, authorizationId), replayed: false };
       }, TRANSACTION),
     );

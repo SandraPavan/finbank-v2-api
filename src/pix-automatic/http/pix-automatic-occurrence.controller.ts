@@ -1,0 +1,74 @@
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, UseFilters } from '@nestjs/common';
+import { IdentityProblemFilter } from '../../access/http/access-problems.js';
+import { CurrentWorkspace } from '../../access/http/operation-context.js';
+import { noteOutcome } from '../../http/access-log.js';
+import { CustomerAccess, FacilitatorWorkspaceAccess, WORKSPACE_PARAM } from '../../http/access-policy.js';
+import type { HttpRequest } from '../../http/http-types.js';
+import { correlationIdOf } from '../../http/problem.js';
+import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
+import { type OccurrencePage, type OccurrenceView, PixAutomaticOccurrenceService, type SyncCounts } from '../application/pix-automatic-occurrence.service.js';
+import { InvalidAuthorizationRequestError } from '../domain/authorization.js';
+import { PixAutomaticProblemFilter } from './pix-automatic-authorization.controller.js';
+
+const AUTHORIZATION_PARAM = 'authorizationId';
+const OCCURRENCE_PARAM = 'occurrenceId';
+
+/**
+ * Ocorrências de PIX Automático (DEV-055) para as partes da autorização: consulta por recebedor e pagador e ajuste de
+ * valor pelo recebedor. Workspace e parte vêm da identidade confirmada pela guarda. Nada aqui movimenta saldo.
+ */
+@Controller('api/v1/pix/automatic')
+@CustomerAccess()
+@UseFilters(IdentityProblemFilter, PixAutomaticProblemFilter)
+export class PixAutomaticOccurrenceController {
+  constructor(private readonly occurrences: PixAutomaticOccurrenceService) {}
+
+  @Get(`authorizations/:${AUTHORIZATION_PARAM}/occurrences`)
+  list(@CurrentWorkspace() access: WorkspaceAccess, @Param(AUTHORIZATION_PARAM) id: string, @Query() query: Record<string, unknown>): Promise<OccurrencePage> {
+    return this.occurrences.listForParty(access, id, query);
+  }
+
+  /** Ajuste do valor de uma competência ainda não processada, até o limite aprovado. */
+  @Patch(`occurrences/:${OCCURRENCE_PARAM}/amount`)
+  async adjust(
+    @CurrentWorkspace() access: WorkspaceAccess,
+    @Param(OCCURRENCE_PARAM) id: string,
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
+    @Req() request: HttpRequest,
+  ): Promise<OccurrenceView> {
+    if (Object.keys(query).length > 0) {
+      throw new InvalidAuthorizationRequestError([]);
+    }
+    const result = await this.occurrences.adjust(access, id, body, correlationIdOf(request));
+    noteOutcome(request, { result: result.replayed ? 'REPLAYED' : 'CHANGED', operationId: result.occurrence.occurrenceId });
+    return result.occurrence;
+  }
+}
+
+/**
+ * Ocorrências do workspace pelo facilitador vinculado (baseline 04 §18): consulta e varredura que gera as competências
+ * e atualiza a elegibilidade agora. Não há rota para processar ou forçar pagamento.
+ */
+@Controller(`api/v1/facilitator/workspaces/:${WORKSPACE_PARAM}`)
+@FacilitatorWorkspaceAccess()
+@UseFilters(IdentityProblemFilter, PixAutomaticProblemFilter)
+export class FacilitatorPixAutomaticController {
+  constructor(private readonly occurrences: PixAutomaticOccurrenceService) {}
+
+  @Get('pix/automatic/occurrences')
+  list(@CurrentWorkspace() access: WorkspaceAccess, @Query() query: Record<string, unknown>): Promise<OccurrencePage> {
+    return this.occurrences.listForWorkspace(access, query);
+  }
+
+  @Post('scheduler/rescan')
+  @HttpCode(200)
+  async rescan(@CurrentWorkspace() access: WorkspaceAccess, @Body() body: unknown, @Query() query: Record<string, unknown>, @Req() request: HttpRequest): Promise<SyncCounts> {
+    if (Object.keys(query).length > 0 || !(body === undefined || (typeof body === 'object' && body !== null && !Array.isArray(body) && Object.keys(body).length === 0))) {
+      throw new InvalidAuthorizationRequestError([]);
+    }
+    const counts = await this.occurrences.rescan(access, correlationIdOf(request));
+    noteOutcome(request, { result: 'DONE' });
+    return counts;
+  }
+}

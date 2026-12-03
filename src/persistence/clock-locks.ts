@@ -5,7 +5,8 @@ const clockKey = (id: string): string => `finbank:clock:${id}`;
 
 /**
  * Mudança do relógio simulado (DEV-054): espera as operações que dependem da data vigente e impede novas até o fim da
- * transação. Os efeitos da nova data (expiração de autorizações) são gravados na mesma transação.
+ * transação. Os efeitos da nova data (ocorrências e expiração de autorizações do PIX Automático) são gravados na
+ * mesma transação.
  */
 export async function lockClockExclusive(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, workspaceId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${clockKey(workspaceId)}, 0))`;

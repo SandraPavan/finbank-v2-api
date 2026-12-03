@@ -26,6 +26,7 @@ const CODES: Record<AuthorizationErrorCode, ProblemCode> = {
   INVALID_TRANSITION: 'INVALID_STATE_TRANSITION',
   LIMIT_OUT_OF_RANGE: 'PIX_AUTOMATIC_LIMIT_OUT_OF_RANGE',
   TERMS_INVALID: 'PIX_AUTOMATIC_TERMS_INVALID',
+  AMOUNT_ABOVE_LIMIT: 'PIX_AUTOMATIC_AMOUNT_ABOVE_LIMIT',
 };
 
 function problemOf(error: PixAutomaticAuthorizationError | InvalidAuthorizationRequestError): ProblemError {
@@ -35,7 +36,7 @@ function problemOf(error: PixAutomaticAuthorizationError | InvalidAuthorizationR
   return new ProblemError(CODES[error.code], error.fields.length > 0 ? { fields: error.fields } : {});
 }
 
-/** Erros da autorização sem detalhe: nunca a chave, a descrição, os valores ou a chave de idempotência recebidos. */
+/** Erros da autorização e das ocorrências sem detalhe: nunca a chave, a descrição, os valores ou a chave de idempotência recebidos. */
 @Catch(PixAutomaticAuthorizationError, InvalidAuthorizationRequestError)
 export class PixAutomaticProblemFilter implements ExceptionFilter {
   catch(error: PixAutomaticAuthorizationError | InvalidAuthorizationRequestError, host: ArgumentsHost): void {

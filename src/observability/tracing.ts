@@ -4,7 +4,7 @@ import { type Attributes, type Span, SpanStatusCode, trace } from '@opentelemetr
 
 const tracer = trace.getTracer('finbank-v2-api');
 
-export const SPAN_NAMES = ['access.authorize', 'auth.login', 'payment.execute', 'pix.confirm', 'reconciliation.run', 'integrity.release', 'brcode.generate', 'brcode.interpret', 'pix.automatic.request', 'pix.automatic.decide'] as const;
+export const SPAN_NAMES = ['access.authorize', 'auth.login', 'payment.execute', 'pix.confirm', 'reconciliation.run', 'integrity.release', 'brcode.generate', 'brcode.interpret', 'pix.automatic.request', 'pix.automatic.decide', 'pix.automatic.occurrence.adjust', 'pix.automatic.rescan'] as const;
 export type SpanName = (typeof SPAN_NAMES)[number];
 
 /** Resultado de domínio como atributos `finbank.*`; nunca valores, textos livres ou dados pessoais. */

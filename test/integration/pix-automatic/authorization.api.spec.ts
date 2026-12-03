@@ -279,7 +279,8 @@ describe('autorização de PIX Automático por HTTP (PactumJS, PostgreSQL real)'
       await expect(db.$executeRaw`DELETE FROM "pix_automatic_authorization" WHERE "id" = ${id}::uuid`).rejects.toThrow(/não é removida/);
       await act(id, 'reject');
       await expect(db.$executeRaw`UPDATE "pix_automatic_authorization" SET "status" = 'PENDING', "status_changed_by" = NULL WHERE "id" = ${id}::uuid`).rejects.toThrow(/transição/);
-      await expect(db.$executeRaw`TRUNCATE "pix_automatic_authorization"`).rejects.toThrow(/não é removida/);
+      // Desde a DEV-055, a chave estrangeira das ocorrências também recusa antes do gatilho.
+      await expect(db.$executeRaw`TRUNCATE "pix_automatic_authorization"`).rejects.toThrow(/não é removida|foreign key|chave estrangeira/);
       const base = await db.pixAutomaticAuthorization.findUniqueOrThrow({ where: { id } });
       const copy = {
         workspaceId: base.workspaceId, receiverIdentityId: base.receiverIdentityId, receiverAccountId: base.receiverAccountId, payerIdentityId: base.payerIdentityId,

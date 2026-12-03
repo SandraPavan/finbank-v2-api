@@ -108,7 +108,7 @@ export interface AuthorizationView {
 
 export type AuthorizationErrorCode =
   | 'NOT_FOUND' | 'KEY_NOT_FOUND' | 'SELF_AUTHORIZATION' | 'ACCOUNT_BLOCKED' | 'ACCESS_LOST' | 'WORKSPACE_ARCHIVED' | 'IDEMPOTENCY_CONFLICT'
-  | 'FORBIDDEN' | 'INVALID_TRANSITION' | 'LIMIT_OUT_OF_RANGE' | 'TERMS_INVALID';
+  | 'FORBIDDEN' | 'INVALID_TRANSITION' | 'LIMIT_OUT_OF_RANGE' | 'TERMS_INVALID' | 'AMOUNT_ABOVE_LIMIT';
 
 export class PixAutomaticAuthorizationError extends Error {
   constructor(readonly code: AuthorizationErrorCode, readonly fields: readonly string[] = []) {
