@@ -503,8 +503,9 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       await enter(facilitator);
     }),
     'sessão de cliente com cadastro aprovado e chaves': state(async () => {
-      await pixKeyOf(await customerWithRegistration(), 'CPF', CONTRACT_CPF);
+      const keyId = await pixKeyOf(await customerWithRegistration(), 'CPF', CONTRACT_CPF);
       await enter(customer);
+      return { keyId };
     }),
     'sessão de cliente sem chaves': state(async () => {
       await customerWithRegistration();
