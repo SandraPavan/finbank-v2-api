@@ -1308,9 +1308,13 @@
       },
       "response": {
         "body": {
-          "availableDefectIds": [],
-          "catalogVersion": "2026.11.1",
-          "enabledDefectIds": [],
+          "availableDefectIds": [
+            "d-0123456789abcdef"
+          ],
+          "catalogVersion": "2026.12.1",
+          "enabledDefectIds": [
+            "d-0123456789abcdef"
+          ],
           "environment": "ISOLATED",
           "mode": "STUDENT",
           "preset": {
@@ -1325,12 +1329,48 @@
         },
         "matchingRules": {
           "body": {
+            "$.availableDefectIds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.availableDefectIds[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^d-[0-9a-f]{16}$"
+                }
+              ]
+            },
             "$.catalogVersion": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "regex",
                   "regex": "^[0-9]{4}\\.(0[1-9]|1[0-2])\\.[1-9][0-9]{0,3}$"
+                }
+              ]
+            },
+            "$.enabledDefectIds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.enabledDefectIds[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^d-[0-9a-f]{16}$"
                 }
               ]
             },
@@ -3253,8 +3293,10 @@
       },
       "response": {
         "body": {
-          "availableDefectIds": [],
-          "catalogVersion": "2026.11.1",
+          "availableDefectIds": [
+            "d-0123456789abcdef"
+          ],
+          "catalogVersion": "2026.12.1",
           "enabledDefectIds": [],
           "environment": "ISOLATED",
           "mode": "STUDENT",
@@ -3270,6 +3312,24 @@
         },
         "matchingRules": {
           "body": {
+            "$.availableDefectIds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.availableDefectIds[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^d-[0-9a-f]{16}$"
+                }
+              ]
+            },
             "$.catalogVersion": {
               "combine": "AND",
               "matchers": [
@@ -9548,8 +9608,10 @@
       },
       "response": {
         "body": {
-          "availableDefectIds": [],
-          "catalogVersion": "2026.11.1",
+          "availableDefectIds": [
+            "d-0123456789abcdef"
+          ],
+          "catalogVersion": "2026.12.1",
           "enabledDefectIds": [],
           "environment": "ISOLATED",
           "mode": "CONTROLLED",
@@ -9563,6 +9625,24 @@
         },
         "matchingRules": {
           "body": {
+            "$.availableDefectIds": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.availableDefectIds[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^d-[0-9a-f]{16}$"
+                }
+              ]
+            },
             "$.catalogVersion": {
               "combine": "AND",
               "matchers": [

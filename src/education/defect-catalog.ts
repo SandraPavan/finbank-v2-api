@@ -1,4 +1,4 @@
-// Catálogo de defeitos educacionais. VAZIO por decisão: nenhum defeito executável.
+// Catálogo de defeitos educacionais. Nenhum defeito vale sem escolha explícita na configuração da turma.
 // Identificadores são opacos e não descrevem o defeito. Presets são indexados pelo
 // SHA-256 do código do laboratório; o código em si nunca entra neste repositório.
 import {
@@ -127,9 +127,17 @@ export function validateCatalog(catalog: DefectCatalog): DefectCatalog {
 
 export const DEFECT_CATALOG: DefectCatalog = validateCatalog(
   Object.freeze({
-    version: '2026.11.1',
+    version: '2026.12.1',
     operations: OPERATION_KEYS,
-    defects: Object.freeze([]),
-    labPresets: Object.freeze([]),
+    defects: Object.freeze([
+      Object.freeze({
+        id: 'd-d876d8d6b828d035',
+        affectsSecurity: false,
+        allowedEnvironments: Object.freeze(['ISOLATED', 'SHARED'] as const),
+        operations: Object.freeze(['ACCOUNT_OPENING_REQUEST']),
+        incompatibleWith: Object.freeze([]),
+      }),
+    ]),
+    labPresets: Object.freeze([Object.freeze({ codeHash: 'fae77587f1fbe880705176b066c6302ed3ba51d0209b9a0e7196e76197fdc5c1', defectIds: Object.freeze(['d-d876d8d6b828d035']) })]),
   }),
 );

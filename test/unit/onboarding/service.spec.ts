@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import {
   type OnboardingDependencies,
   OnboardingError,
@@ -33,6 +34,7 @@ function setup(options: {
     attempts: { run: vi.fn(<T>(_subject: string, attempt: () => Promise<T>) => attempt()) },
     invalidAttempt: () => new Invalid(),
     hasher: { hash: vi.fn().mockResolvedValue('hash-argon2') },
+    defects: { isActive: vi.fn().mockResolvedValue(false) },
   };
   return { deps, service: new OnboardingService(deps as unknown as OnboardingDependencies) };
 }
@@ -64,6 +66,24 @@ describe('serviço de onboarding', () => {
     expect(await code(young.service.submit(DRAFT, 'corr-0001'))).toBe('UNDERAGE');
     expect(young.deps.hasher.hash).not.toHaveBeenCalled();
     expect(young.deps.store.insert).not.toHaveBeenCalled();
+  });
+
+  it('consulta a configuração educacional da turma resolvida pelo alias, na operação declarada', async () => {
+    const { deps, service } = setup({ today: '2026-11-26' });
+    expect(await code(service.submit(DRAFT, 'corr-0001'))).toBe('UNDERAGE');
+    expect(deps.defects.isActive).toHaveBeenCalledTimes(1);
+    const [scope, operation, id] = deps.defects.isActive.mock.calls[0] as [{ workspaceId: string }, string, string];
+    expect(scope).toEqual({ workspaceId: WS });
+    expect(operation).toBe('ACCOUNT_OPENING_REQUEST');
+    expect(DEFECT_CATALOG.defects.map((d) => d.id)).toContain(id);
+  });
+
+  it('turma inexistente ou arquivada não consulta a configuração educacional', async () => {
+    for (const workspace of [null, { id: WS, status: 'ARCHIVED' as const }]) {
+      const { deps, service } = setup({ workspace });
+      await service.submit(DRAFT, 'corr-0001').catch(() => undefined);
+      expect(deps.defects.isActive).not.toHaveBeenCalled();
+    }
   });
 
   it('nascimento posterior à data simulada é campo inválido', async () => {

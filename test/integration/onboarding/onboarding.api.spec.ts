@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import { IdentityError } from '../../../src/identity/domain/errors.js';
 import { PrismaOnboardingStore } from '../../../src/onboarding/adapters/prisma-onboarding.store.js';
 import { PrismaService } from '../../../src/persistence/prisma.service.js';
@@ -68,6 +69,26 @@ describe('onboarding (PactumJS, PostgreSQL real)', () => {
   afterAll(async () => {
     await server?.app.close();
     await h?.close();
+  });
+
+  it('configuração educacional de uma turma não altera a abertura em outra; voltar ao padrão vale na solicitação seguinte', async () => {
+    const other = await workspace();
+    for (const p of [ws, other]) {
+      await setClock(p, '2030-06-15');
+    }
+    const flags = (p: Person) => `/facilitator/workspaces/${p.workspaceId}/flags`;
+    const choose = async (p: Person, configuration: unknown) => {
+      const base = (await desk.api('GET', flags(p))).body['revision'];
+      expect((await desk.api('PATCH', flags(p), { baseRevision: base, configuration })).status).toBe(200);
+    };
+    await choose(ws, { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+    for (const birthDate of ['2012-06-16', '2012-12-31', '2013-01-01']) {
+      problem(await submit(body(other, { birthDate, cpf: OTHER_CPF })), 422, 'ONBOARDING_UNDERAGE');
+    }
+    expect((await submit(body(other, { birthDate: '2012-06-15', cpf: OTHER_CPF }))).status).toBe(201);
+    await choose(ws, { mode: 'STUDENT', preset: { kind: 'NONE' } });
+    problem(await submit(body(ws, { birthDate: '2012-06-16' })), 422, 'ONBOARDING_UNDERAGE');
+    expect(await requests(ws)).toHaveLength(0);
   });
 
   it('solicitação válida é aprovada e gravada normalizada, com hash Argon2id, data simulada, revisão e instante real', async () => {

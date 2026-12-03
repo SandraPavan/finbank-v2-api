@@ -38,6 +38,7 @@ function onboarding(findStatus: OnboardingDependencies['store']['findStatus']) {
     attempts,
     invalidAttempt: () => new Invalid(),
     hasher: { hash: vi.fn() },
+    defects: { isActive: vi.fn().mockResolvedValue(false) },
   };
   return { deps, service: new OnboardingService(deps as unknown as OnboardingDependencies), Invalid };
 }

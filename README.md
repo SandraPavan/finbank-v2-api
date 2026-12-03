@@ -308,7 +308,7 @@ Comandos: `bootstrap`, `workspace create --alias <alias> --modality SHARED|ISOLA
 
 - **Padrão sem defeitos:** workspace sem configuração resolve `STUDENT` com preset `NONE`, revisão 0. `ALL` e `LAB` só valem escritos na alteração; `STUDENT` sem preset é rejeitado; `CONTROLLED` começa vazio.
 - **Quem lê e altera:** o ator é o acesso confirmado pela autorização (`WorkspaceAccess`). Só `FACILITATOR` do próprio workspace lê ou altera, conferido antes de interpretar o conteúdo; `CUSTOMER` é recusado.
-- **Catálogo (`defect-catalog.ts`):** versão `AAAA.MM.N`, lista pública de operações (`OPERATION_KEYS`, desde a DEV-051 com todas as operações de cliente, independentemente de haver defeito) e, por defeito, operações afetadas e incompatibilidades simétricas. `validateCatalog` recusa o que estiver fora disso e presets com par incompatível. O catálogo vigente é **vazio**: zero defeitos executáveis.
+- **Catálogo (`defect-catalog.ts`):** versão `AAAA.MM.N`, lista pública de operações (`OPERATION_KEYS`, desde a DEV-051 com todas as operações de cliente, independentemente de haver defeito) e, por defeito, operações afetadas e incompatibilidades simétricas. `validateCatalog` recusa o que estiver fora disso e presets com par incompatível. O catálogo vigente (`2026.12.1`, DEV-053) tem um defeito (operação `ACCOUNT_OPENING_REQUEST`, `affectsSecurity: false`, `ISOLATED` e `SHARED`) e um preset; nenhum vale sem escolha explícita na configuração da turma. Revisões gravadas com a versão anterior ficam `stale` até uma nova escolha.
 - **Política (`educational-policy.ts`):** `affectsSecurity` nunca em `SHARED`; resultado na ordem do catálogo, imutável; combinação incompatível é rejeitada (sem precedência); cada alteração cria a revisão seguinte com a versão do catálogo; revisão criada com outra versão do catálogo não ativa nada (`stale`).
 - **Por operação:** `isDefectActive(resolvida, operação, defeito, catálogo)` só é verdadeiro para defeito resolvido no workspace e declarado para a operação; operação desconhecida é erro.
 - **Mensagens:** citam o campo e a regra, nunca o valor recebido, o código nem o hash.
@@ -324,7 +324,7 @@ Comandos: `bootstrap`, `workspace create --alias <alias> --modality SHARED|ISOLA
 
 - `isActive({ workspaceId }, operação, defeito)`: lê a revisão vigente do workspace a cada consulta (sem cache), resolve com o catálogo e o ambiente e aplica `isDefectActive`. O workspace vem do acesso confirmado ou da resolução que o próprio caso de uso já faz, nunca de um campo enviado pelo cliente.
 - Operação fora de `OPERATION_KEYS` é erro de programação. Falha de leitura da configuração resulta em inativo, sem registro: a operação segue o comportamento padrão.
-- Com o catálogo vigente (sem defeitos), a resposta é sempre inativo. Nenhum caso de uso consulta a porta ainda.
+- Sem escolha explícita na configuração da turma, a resposta é inativo. A abertura de conta (DEV-053) consulta a porta com o workspace resolvido pelo alias; os testes públicos cobrem o comportamento padrão.
 - PaymentExecution (ledger e saldos) e reconciliação nunca dependem da educação (teste de arquitetura). A porta não registra logs nem spans.
 - Fora dos testes, o catálogo é sempre o de `defect-catalog.ts`; os testes trocam o provider `EDUCATIONAL_CATALOG` por um catálogo fictício.
 

@@ -1,3 +1,4 @@
+import type { DefectSwitch } from '../../education/application/defect-switch.js';
 import type { OnboardingStatus } from '../domain/approval-policy.js';
 import { ADULT_AGE, ageOn, type OnboardingDraft, OnboardingValidationError } from '../domain/onboarding-request.js';
 import { generateStatusCredential, hashStatusCredential } from '../domain/status-credential.js';
@@ -64,6 +65,8 @@ export interface OnboardingDependencies {
   /** Converte a tentativa inválida no erro que o limitador conta como falha. */
   readonly invalidAttempt: () => Error;
   readonly hasher: OnboardingHasher;
+  /** Configuração educacional da turma, consultada com o workspace resolvido pelo alias. */
+  readonly defects: DefectSwitch;
 }
 
 export type OnboardingErrorCode =
@@ -95,6 +98,13 @@ export interface OnboardingStatusView {
   readonly status: OnboardingStatus;
 }
 
+/** Variante educacional, ativa só pela configuração da turma (catálogo em src/education). */
+const ACCOUNT_OPENING_VARIANT = 'd-d876d8d6b828d035';
+
+function yearsBetween(birth: string, on: string): number {
+  return Number(on.slice(0, 4)) - Number(birth.slice(0, 4));
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Submissão atômica da solicitação de abertura e consulta do estado com a credencial individual. */
@@ -115,7 +125,9 @@ export class OnboardingService {
     if (draft.birthDate > today.date) {
       throw new OnboardingValidationError(['birthDate']);
     }
-    if (ageOn(draft.birthDate, today.date) < ADULT_AGE) {
+    const variant = await this.deps.defects.isActive({ workspaceId: workspace.id }, 'ACCOUNT_OPENING_REQUEST', ACCOUNT_OPENING_VARIANT);
+    const age = variant ? yearsBetween(draft.birthDate, today.date) : ageOn(draft.birthDate, today.date);
+    if (age < ADULT_AGE) {
       throw new OnboardingError('UNDERAGE');
     }
     const statusCredential = generateStatusCredential();

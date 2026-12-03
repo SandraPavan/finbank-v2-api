@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type DefectCatalog, DEFECT_CATALOG, OPERATION_KEY_PATTERN, OPERATION_KEYS, validateCatalog } from '../../../src/education/defect-catalog.js';
+import { type DefectCatalog, DEFECT_CATALOG, DEFECT_ID_PATTERN, OPERATION_KEY_PATTERN, OPERATION_KEYS, validateCatalog } from '../../../src/education/defect-catalog.js';
 import {
   hashLabCode,
   InvalidEducationalConfigError,
@@ -193,8 +193,20 @@ describe('parseOperation', () => {
 });
 
 describe('catálogo', () => {
-  it('catálogo vigente: sem defeitos nem presets, versionado e congelado', () => {
-    expect(DEFECT_CATALOG).toEqual({ version: '2026.11.1', operations: OPERATION_KEYS, defects: [], labPresets: [] });
+  it('catálogo vigente: um defeito e um preset válidos, versionado e congelado', () => {
+    expect(DEFECT_CATALOG.version).toBe('2026.12.1');
+    expect(DEFECT_CATALOG.operations).toBe(OPERATION_KEYS);
+    const [defect] = DEFECT_CATALOG.defects;
+    expect(DEFECT_CATALOG.defects).toHaveLength(1);
+    expect(defect?.id).toMatch(DEFECT_ID_PATTERN);
+    expect(defect).toEqual({ id: defect?.id, affectsSecurity: false, allowedEnvironments: ['ISOLATED', 'SHARED'], operations: ['ACCOUNT_OPENING_REQUEST'], incompatibleWith: [] });
+    expect(DEFECT_CATALOG.labPresets).toHaveLength(1);
+    expect(DEFECT_CATALOG.labPresets[0]?.codeHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(DEFECT_CATALOG.labPresets[0]?.defectIds).toEqual([defect?.id]);
+    expect(validateCatalog(DEFECT_CATALOG)).toBe(DEFECT_CATALOG);
+    for (const part of [...DEFECT_CATALOG.defects, ...DEFECT_CATALOG.labPresets]) {
+      expect(Object.isFrozen(part)).toBe(true);
+    }
     for (const part of [DEFECT_CATALOG, DEFECT_CATALOG.defects, DEFECT_CATALOG.labPresets, DEFECT_CATALOG.operations]) {
       expect(Object.isFrozen(part)).toBe(true);
     }

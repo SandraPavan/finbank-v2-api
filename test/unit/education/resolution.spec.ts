@@ -25,11 +25,19 @@ describe('padrão sem defeitos', () => {
   });
 });
 
-describe('catálogo vigente vazio: zero defeitos executáveis', () => {
+describe('catálogo vigente: só uma escolha explícita ativa defeitos', () => {
   const matrix = Object.keys(CONFIGS).flatMap((name) => ENVIRONMENT_KINDS.map((env) => [name, env] as const));
-  it.each(matrix)('%s em %s → []', (name, env) => {
+  it.each(matrix)('%s em %s', (name, env) => {
     const config = { ...CONFIGS[name]!, catalogVersion: DEFECT_CATALOG.version } as WorkspaceEducationalConfig;
-    expect(resolveEnabledDefects(config, DEFECT_CATALOG, env)).toEqual([]);
+    // Códigos e IDs fictícios não existem no catálogo vigente; ALL inclui o que o ambiente permite.
+    const expected = name === 'STUDENT/ALL' ? DEFECT_CATALOG.defects.map((d) => d.id) : [];
+    expect(resolveEnabledDefects(config, DEFECT_CATALOG, env)).toEqual(expected);
+  });
+
+  it('sem configuração: padrão sem defeitos', () => {
+    for (const env of ENVIRONMENT_KINDS) {
+      expect(resolveEnabledDefects(defaultWorkspaceConfig(WS_A, DEFECT_CATALOG), DEFECT_CATALOG, env)).toEqual([]);
+    }
   });
 });
 

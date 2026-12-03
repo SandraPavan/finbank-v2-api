@@ -70,7 +70,7 @@ describe('configuração educacional (PactumJS, PostgreSQL real)', () => {
     expect(await revisions()).toEqual([]);
     const sharedView = await (await enter(f, shared.url)).api('GET', path());
     expect(sharedView.body).toMatchObject({ environment: 'SHARED', availableDefectIds: [ID_A] });
-    expect((await (await enter(f, current.url)).api('GET', path())).body).toMatchObject({ catalogVersion: DEFECT_CATALOG.version, availableDefectIds: [] });
+    expect((await (await enter(f, current.url)).api('GET', path())).body).toMatchObject({ catalogVersion: DEFECT_CATALOG.version, availableDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
   });
 
   it('alterações gravam revisões encadeadas com autor, versão e instante real', async () => {

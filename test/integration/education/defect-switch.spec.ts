@@ -87,13 +87,19 @@ describe('consulta de defeitos (PostgreSQL real, duas turmas)', () => {
     context.disable();
   });
 
-  it('catálogo de produção: a porta composta responde inativo para toda operação, mesmo com ALL gravado', async () => {
+  it('catálogo de produção: sem escolha explícita nada é ativo; a escolha de uma turma não alcança a outra', async () => {
     const prodGate = production.app.get<DefectSwitch>(DEFECT_SWITCH);
     expect(production.app.get(EDUCATIONAL_CATALOG)).toBe(DEFECT_CATALOG);
+    const ids = [...DEFECT_CATALOG.defects.map((d) => d.id), ID_A];
+    for (const operation of OPERATION_KEYS) {
+      for (const id of ids) {
+        expect(await prodGate.isActive({ workspaceId: a.workspaceId ?? '' }, operation, id)).toBe(false);
+      }
+    }
     await change(await enter(fa, production.url), a, { mode: 'STUDENT', preset: { kind: 'ALL' } });
     for (const operation of OPERATION_KEYS) {
-      for (const person of [a, b]) {
-        expect(await prodGate.isActive({ workspaceId: person.workspaceId ?? '' }, operation, ID_A)).toBe(false);
+      for (const id of ids) {
+        expect(await prodGate.isActive({ workspaceId: b.workspaceId ?? '' }, operation, id)).toBe(false);
       }
     }
   });

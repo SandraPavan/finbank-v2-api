@@ -4,6 +4,7 @@ import { PrismaAttemptStore } from '../authentication/adapters/prisma-attempt.st
 import { AttemptLimiter } from '../authentication/application/attempt-limiter.js';
 import { AuthenticationError } from '../authentication/domain/errors.js';
 import type { LoginLimits } from '../authentication/domain/login-limits.js';
+import { DEFECT_SWITCH, type DefectSwitch } from '../education/application/defect-switch.js';
 import { EnrollmentService } from '../enrollment/application/enrollment.service.js';
 import { EnrollmentModule } from '../enrollment/enrollment.module.js';
 import { PrismaService } from '../persistence/prisma.service.js';
@@ -27,7 +28,7 @@ export class OnboardingModule {
       providers: [
         {
           provide: OnboardingService,
-          useFactory: (prisma: PrismaService, enrollment: EnrollmentService, clock: SimulationClockService) =>
+          useFactory: (prisma: PrismaService, enrollment: EnrollmentService, clock: SimulationClockService, defects: DefectSwitch) =>
             new OnboardingService({
               store: new PrismaOnboardingStore(prisma.client),
               enrollment,
@@ -35,8 +36,9 @@ export class OnboardingModule {
               attempts: new AttemptLimiter(new PrismaAttemptStore(prisma.client), options.loginLimits),
               invalidAttempt: () => new AuthenticationError('INVALID_CREDENTIALS'),
               hasher: new Argon2PasswordHasher(),
+              defects,
             }),
-          inject: [PrismaService, EnrollmentService, SimulationClockService],
+          inject: [PrismaService, EnrollmentService, SimulationClockService, DEFECT_SWITCH],
         },
         {
           provide: OnboardingAdministrationService,
