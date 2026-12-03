@@ -2,6 +2,15 @@ import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, PAGE_MAX_OFFSET } from './page.js';
 import { PROBLEMS, type ProblemCode } from './problem.js';
 import { MAX_ACTIVE_KEYS, PIX_KEY_TYPES } from '../pix-key/domain/pix-key.js';
 import { CODE_MODALITIES, HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, PAYMENT_MODALITIES, PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
+import {
+  AUTHORIZATION_ACTORS,
+  AUTHORIZATION_FREQUENCY,
+  AUTHORIZATION_ROLES,
+  AUTHORIZATION_STATUSES,
+  DESCRIPTION_MAX_LENGTH,
+  LIST_DEFAULT_LIMIT as AUTHORIZATION_LIST_DEFAULT_LIMIT,
+  LIST_MAX_LIMIT as AUTHORIZATION_LIST_MAX_LIMIT,
+} from '../pix-automatic/domain/authorization.js';
 import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
@@ -113,6 +122,20 @@ const PIX_PAYMENT_REQUEST = {
   key: { type: 'string', description: 'CPF com ou sem máscara, celular com ou sem +55, e-mail ou chave aleatória' },
   amount: { type: 'string', pattern: '^[0-9]{1,13}\\.[0-9]{2}$', description: 'Reais com duas casas, maior que zero' },
 };
+
+const authorizationDecision = (operationId: string, summary: string, body: string, extra: ProblemCode[]) => ({
+  post: {
+    operationId,
+    summary,
+    security: SESSION_SECURITY,
+    parameters: [{ $ref: '#/components/parameters/AuthorizationId' }, ...CSRF_PARAMETER],
+    requestBody: { required: body === 'PixAutomaticApproval', content: json(body) },
+    responses: {
+      200: { description: 'Autorização no estado resultante; repetir a mesma decisão já aplicada devolve o estado atual, sem nova transição', headers: CORRELATION, content: json('PixAutomaticAuthorization') },
+      ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'INVALID_STATE_TRANSITION', ...extra),
+    },
+  },
+});
 
 const PIX_RECIPIENT = {
   name: { type: 'string', description: 'Nome do cadastro aprovado ou, sem ele, o e-mail mascarado' },
@@ -790,6 +813,68 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/pix/automatic/authorizations': {
+      get: {
+        operationId: 'listOwnPixAutomaticAuthorizations',
+        summary: 'Autorizações de PIX Automático em que o cliente é recebedor ou pagador, da mais recente para a mais antiga, com papel, estado e cursor',
+        security: SESSION_SECURITY,
+        parameters: [
+          { $ref: '#/components/parameters/AuthorizationLimit' },
+          { $ref: '#/components/parameters/HistoryCursor' },
+          { $ref: '#/components/parameters/AuthorizationRoleFilter' },
+          { $ref: '#/components/parameters/AuthorizationStatusFilter' },
+        ],
+        responses: {
+          200: { description: 'Página de autorizações', headers: CORRELATION, content: json('PixAutomaticAuthorizationPage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
+      post: {
+        operationId: 'requestPixAutomaticAuthorization',
+        summary: 'Solicitação de autorização de recorrência mensal pelo recebedor a outro cliente do workspace, indicado pela chave PIX ativa; nasce PENDING e não movimenta saldo',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, ...CSRF_PARAMETER],
+        requestBody: { required: true, content: json('PixAutomaticAuthorizationRequest') },
+        responses: {
+          201: { description: 'Autorização PENDING criada', headers: CORRELATION, content: json('PixAutomaticAuthorization') },
+          200: { description: 'Repetição da mesma chave e do mesmo conteúdo: a autorização original, no estado atual', headers: CORRELATION, content: json('PixAutomaticAuthorization') },
+          ...problems(
+            ...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'PIX_KEY_NOT_FOUND', 'ACCOUNT_BLOCKED', 'WORKSPACE_ARCHIVED', 'IDEMPOTENCY_CONFLICT',
+            'PIX_AUTOMATIC_SELF_AUTHORIZATION', 'PIX_AUTOMATIC_TERMS_INVALID',
+          ),
+        },
+      },
+    },
+    '/api/v1/pix/automatic/authorizations/{authorizationId}': {
+      get: {
+        operationId: 'getOwnPixAutomaticAuthorization',
+        summary: 'Autorização de PIX Automático da qual o cliente é parte, para revisão e acompanhamento',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/AuthorizationId' }],
+        responses: {
+          200: { description: 'Autorização', headers: CORRELATION, content: json('PixAutomaticAuthorization') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/pix/automatic/authorizations/{authorizationId}/approve': authorizationDecision(
+      'approvePixAutomaticAuthorization',
+      'Aprovação pelo pagador de uma solicitação PENDING, com o limite que ele define entre o valor padrão e o limite sugerido; não movimenta saldo',
+      'PixAutomaticApproval',
+      ['ACCOUNT_BLOCKED', 'PIX_AUTOMATIC_LIMIT_OUT_OF_RANGE'],
+    ),
+    '/api/v1/pix/automatic/authorizations/{authorizationId}/reject': authorizationDecision(
+      'rejectPixAutomaticAuthorization',
+      'Rejeição pelo pagador de uma solicitação PENDING',
+      'PixAutomaticNoData',
+      [],
+    ),
+    '/api/v1/pix/automatic/authorizations/{authorizationId}/cancel': authorizationDecision(
+      'cancelPixAutomaticAuthorization',
+      'Cancelamento: o recebedor encerra uma autorização PENDING ou ACTIVE; o pagador, uma ACTIVE. Não estorna nada',
+      'PixAutomaticNoData',
+      [],
+    ),
     '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys': {
       get: {
         operationId: 'listCustomerPixKeys',
@@ -894,6 +979,32 @@ export const OPENAPI_DOCUMENT = {
         required: false,
         description: `Data final inclusiva (YYYY-MM-DD), sobre o instante real no fuso ${CLOCK_TIME_ZONE}`,
         schema: { type: 'string', format: 'date' },
+      },
+      AuthorizationId: {
+        name: 'authorizationId',
+        in: 'path',
+        required: true,
+        description: 'De que o cliente não é parte, inexistente ou malformado: o mesmo 404',
+        schema: { type: 'string', format: 'uuid' },
+      },
+      AuthorizationLimit: {
+        name: 'limit',
+        in: 'query',
+        required: false,
+        schema: { type: 'integer', minimum: 1, maximum: AUTHORIZATION_LIST_MAX_LIMIT, default: AUTHORIZATION_LIST_DEFAULT_LIMIT },
+      },
+      AuthorizationRoleFilter: {
+        name: 'role',
+        in: 'query',
+        required: false,
+        description: 'RECEIVER: as que o cliente pediu; PAYER: as que ele decide; ausente: ambas',
+        schema: { type: 'string', enum: [...AUTHORIZATION_ROLES] },
+      },
+      AuthorizationStatusFilter: {
+        name: 'status',
+        in: 'query',
+        required: false,
+        schema: { type: 'string', enum: [...AUTHORIZATION_STATUSES] },
       },
       PaymentId: {
         name: 'paymentId',
@@ -1162,6 +1273,47 @@ export const OPENAPI_DOCUMENT = {
         currency: { type: 'string', enum: ['BRL'] },
         recipient: { anyOf: [fields(PIX_RECIPIENT), { type: 'null' }] },
         createdAt: { type: 'string', format: 'date-time' },
+      }),
+      PixAutomaticAuthorizationRequest: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['payerKeyType', 'payerKey', 'description', 'defaultAmount', 'suggestedLimit', 'dueDay', 'startDate'],
+        properties: {
+          payerKeyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
+          payerKey: { type: 'string', description: 'Chave ativa do pagador no workspace, nos formatos aceitos pelo PIX por chave' },
+          description: { type: 'string', minLength: 1, maxLength: DESCRIPTION_MAX_LENGTH, description: 'Sem espaços nas pontas e sem caracteres de controle' },
+          defaultAmount: { ...MONEY, description: 'Valor padrão de cada competência, maior que zero' },
+          suggestedLimit: { ...MONEY, description: 'Limite proposto ao pagador; não menor que o valor padrão' },
+          dueDay: { type: 'integer', minimum: 1, maximum: 31, description: 'Dia de vencimento; em mês sem esse dia, o último dia do mês (ocorrências, história seguinte)' },
+          startDate: { ...BUSINESS_DATE, description: 'Data simulada inicial, não anterior à data simulada vigente; sem decisão até ela, a solicitação expira' },
+          endDate: { type: ['string', 'null'], pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$', description: 'Data simulada final opcional, não anterior à inicial; depois dela a autorização expira' },
+        },
+      },
+      PixAutomaticApproval: fields({
+        approvedLimit: { ...MONEY, description: 'Limite aprovado pelo pagador, entre o valor padrão e o limite sugerido' },
+      }),
+      PixAutomaticNoData: { type: 'object', additionalProperties: false, maxProperties: 0 },
+      PixAutomaticAuthorizationPage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticAuthorization' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
+      }),
+      PixAutomaticAuthorization: fields({
+        authorizationId: { type: 'string', format: 'uuid' },
+        role: { type: 'string', enum: [...AUTHORIZATION_ROLES], description: 'Papel de quem consulta' },
+        status: { type: 'string', enum: [...AUTHORIZATION_STATUSES] },
+        statusChangedBy: { type: ['string', 'null'], enum: [...AUTHORIZATION_ACTORS, null], description: 'Quem levou ao estado atual; SYSTEM na expiração; null enquanto PENDING' },
+        frequency: { type: 'string', enum: [AUTHORIZATION_FREQUENCY] },
+        description: { type: 'string' },
+        defaultAmount: MONEY,
+        suggestedLimit: MONEY,
+        approvedLimit: { type: ['string', 'null'], pattern: '^[0-9]+\\.[0-9]{2}$', description: 'Definido pelo pagador na aprovação; null antes dela' },
+        currency: { type: 'string', enum: ['BRL'] },
+        dueDay: { type: 'integer', minimum: 1, maximum: 31 },
+        startDate: BUSINESS_DATE,
+        endDate: { type: ['string', 'null'], pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' },
+        counterpart: fields(PIX_RECIPIENT),
+        createdAt: { type: 'string', format: 'date-time' },
+        statusChangedAt: { type: ['string', 'null'], format: 'date-time' },
       }),
       PixKeyRequest: fields({
         type: { type: 'string', enum: [...PIX_KEY_TYPES], description: 'Só o tipo: CPF e telefone vêm da solicitação aprovada, e-mail da identidade, aleatória gerada no servidor' },

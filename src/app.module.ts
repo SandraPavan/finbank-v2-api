@@ -17,6 +17,7 @@ import { ObservabilityModule } from './observability/observability.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PaymentExecutionModule } from './payment-execution/payment-execution.module.js';
 import { PersistenceModule } from './persistence/persistence.module.js';
+import { PixAutomaticModule } from './pix-automatic/pix-automatic.module.js';
 import { PixKeyModule } from './pix-key/pix-key.module.js';
 import { PixPaymentModule } from './pix-payment/pix-payment.module.js';
 import { ReconciliationModule } from './reconciliation/reconciliation.module.js';
@@ -44,6 +45,7 @@ export class AppModule {
         ObservabilityModule.forRoot(log),
         OnboardingModule.forRoot(authentication, config),
         PaymentExecutionModule,
+        PixAutomaticModule,
         PixKeyModule,
         PixPaymentModule,
         ReconciliationModule,

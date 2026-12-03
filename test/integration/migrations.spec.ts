@@ -53,6 +53,8 @@ describe('migrações Prisma em banco descartável', () => {
         'enum OnboardingStatus',
         'enum OperationType',
         'enum PaymentModality',
+        'enum PixAutomaticActor',
+        'enum PixAutomaticStatus',
         'enum PixKeyStatus',
         'enum PixKeyType',
         'enum PixPaymentRejection',
@@ -74,6 +76,7 @@ describe('migrações Prisma em banco descartável', () => {
         'model OnboardingRequest',
         'model PasswordCredential',
         'model PaymentOperation',
+        'model PixAutomaticAuthorization',
         'model PixKey',
         'model PixPayment',
         'model ReconciliationRun',
@@ -120,6 +123,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261212000000_pix_payment_history_index', finished: true },
       { migration_name: '20261213000000_integrity_hold', finished: true },
       { migration_name: '20261214000000_pix_payment_modality', finished: true },
+      { migration_name: '20261215000000_pix_automatic_authorization', finished: true },
     ]);
   });
 
@@ -128,7 +132,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(26);
+    expect(rows[0]?.total).toBe(27);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -162,6 +166,7 @@ describe('migrações Prisma em banco descartável', () => {
       'onboarding_request',
       'password_credential',
       'payment_operation',
+      'pix_automatic_authorization',
       'pix_key',
       'pix_payment',
       'reconciliation_run',
@@ -213,6 +218,7 @@ describe('migrações Prisma em banco descartável', () => {
       'payment_operation_key_format',
       'payment_operation_modality_transfer',
       'payment_operation_reversal_link',
+      'pix_automatic_authorization_shape',
       'pix_key_shape',
       'pix_payment_shape',
       'reconciliation_run_shape',
@@ -266,6 +272,9 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'payment_operation_immutable', deferred: false },
       { tgname: 'payment_operation_no_truncate', deferred: false },
       { tgname: 'payment_operation_reversal_matches', deferred: false },
+      { tgname: 'pix_automatic_authorization_creation', deferred: false },
+      { tgname: 'pix_automatic_authorization_lifecycle', deferred: false },
+      { tgname: 'pix_automatic_authorization_no_truncate', deferred: false },
       { tgname: 'pix_key_active_limit', deferred: false },
       { tgname: 'pix_key_lifecycle', deferred: false },
       { tgname: 'pix_key_no_truncate', deferred: false },

@@ -118,6 +118,24 @@ enum PixPaymentStatus {
   @@map("pix_payment_status")
 }
 
+enum PixAutomaticStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  CANCELLED
+  EXPIRED
+
+  @@map("pix_automatic_status")
+}
+
+enum PixAutomaticActor {
+  RECEIVER
+  PAYER
+  SYSTEM
+
+  @@map("pix_automatic_actor")
+}
+
 enum PixPaymentRejection {
   RECIPIENT_CHANGED
   SELF_TRANSFER
@@ -478,14 +496,16 @@ model OnboardingRequest {
 
 /// Conta do cliente: uma por cliente, sempre do mesmo workspace e comum (trigger). Só inserção.
 model CustomerAccount {
-  identityId  String       @id @map("identity_id") @db.Uuid
-  workspaceId String       @map("workspace_id") @db.Uuid
-  accountId   String       @unique @map("account_id") @db.Uuid
-  createdAt   DateTime     @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
-  identity    UserIdentity @relation(fields: [identityId, workspaceId], references: [id, workspaceId], onDelete: Restrict, onUpdate: Restrict)
-  account     Account      @relation(fields: [workspaceId, accountId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
-  pixKeys     PixKey[]
-  pixPayments PixPayment[]
+  identityId             String                      @id @map("identity_id") @db.Uuid
+  workspaceId            String                      @map("workspace_id") @db.Uuid
+  accountId              String                      @unique @map("account_id") @db.Uuid
+  createdAt              DateTime                    @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  identity               UserIdentity                @relation(fields: [identityId, workspaceId], references: [id, workspaceId], onDelete: Restrict, onUpdate: Restrict)
+  account                Account                     @relation(fields: [workspaceId, accountId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict)
+  pixKeys                PixKey[]
+  pixPayments            PixPayment[]
+  receivedAuthorizations PixAutomaticAuthorization[] @relation("PixAutomaticReceiver")
+  payerAuthorizations    PixAutomaticAuthorization[] @relation("PixAutomaticPayer")
 
   @@unique([identityId, workspaceId, accountId])
   @@map("customer_account")
@@ -580,19 +600,20 @@ model WorkspacePreparationItem {
 /// Chave PIX do cliente. Valor canônico pelo cadastro; unicidade entre ativas do workspace em índice parcial da migração.
 /// Limite de cinco ativas por cliente e ciclo de vida (só ACTIVE → DELETED) garantidos por triggers.
 model PixKey {
-  id                 String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  workspaceId        String          @map("workspace_id") @db.Uuid
-  identityId         String          @map("identity_id") @db.Uuid
-  accountId          String          @map("account_id") @db.Uuid
+  id                 String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId        String                      @map("workspace_id") @db.Uuid
+  identityId         String                      @map("identity_id") @db.Uuid
+  accountId          String                      @map("account_id") @db.Uuid
   type               PixKeyType
-  value              String          @db.VarChar(254)
+  value              String                      @db.VarChar(254)
   status             PixKeyStatus
-  idempotencyKey     String          @map("idempotency_key") @db.VarChar(128)
-  requestFingerprint String          @map("request_fingerprint") @db.Char(64)
-  createdAt          DateTime        @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
-  deletedAt          DateTime?       @map("deleted_at") @db.Timestamptz(3)
-  owner              CustomerAccount @relation(fields: [identityId, workspaceId, accountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_key_customer_account_fkey")
+  idempotencyKey     String                      @map("idempotency_key") @db.VarChar(128)
+  requestFingerprint String                      @map("request_fingerprint") @db.Char(64)
+  createdAt          DateTime                    @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  deletedAt          DateTime?                   @map("deleted_at") @db.Timestamptz(3)
+  owner              CustomerAccount             @relation(fields: [identityId, workspaceId, accountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_key_customer_account_fkey")
   payments           PixPayment[]
+  authorizations     PixAutomaticAuthorization[]
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, identityId, idempotencyKey])
@@ -690,4 +711,39 @@ model IntegrityHold {
 
   @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("integrity_hold")
+}
+
+/// Autorização de recorrência mensal (DEV-054): pedida pelo recebedor, decidida pelo pagador. Não movimenta saldo.
+/// Restrições de forma, transições, criação e privilégios na migração.
+model PixAutomaticAuthorization {
+  id                   String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId          String             @map("workspace_id") @db.Uuid
+  receiverIdentityId   String             @map("receiver_identity_id") @db.Uuid
+  receiverAccountId    String             @map("receiver_account_id") @db.Uuid
+  payerIdentityId      String             @map("payer_identity_id") @db.Uuid
+  payerAccountId       String             @map("payer_account_id") @db.Uuid
+  payerKeyId           String             @map("payer_key_id") @db.Uuid
+  idempotencyKey       String             @map("idempotency_key") @db.VarChar(128)
+  requestFingerprint   String             @map("request_fingerprint") @db.Char(64)
+  description          String             @db.VarChar(140)
+  defaultAmountCents   BigInt             @map("default_amount_cents")
+  suggestedLimitCents  BigInt             @map("suggested_limit_cents")
+  approvedLimitCents   BigInt?            @map("approved_limit_cents")
+  dueDay               Int                @map("due_day") @db.SmallInt
+  startDate            DateTime           @map("start_date") @db.Date
+  endDate              DateTime?          @map("end_date") @db.Date
+  createdClockRevision Int                @map("created_clock_revision")
+  status               PixAutomaticStatus
+  statusChangedBy      PixAutomaticActor? @map("status_changed_by")
+  createdAt            DateTime           @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  statusChangedAt      DateTime?          @map("status_changed_at") @db.Timestamptz(3)
+  receiver             CustomerAccount    @relation("PixAutomaticReceiver", fields: [receiverIdentityId, workspaceId, receiverAccountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_authorization_receiver_fkey")
+  payer                CustomerAccount    @relation("PixAutomaticPayer", fields: [payerIdentityId, workspaceId, payerAccountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_authorization_payer_fkey")
+  payerKey             PixKey             @relation(fields: [workspaceId, payerKeyId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_authorization_payer_key_fkey")
+
+  @@unique([workspaceId, receiverIdentityId, idempotencyKey], map: "pix_automatic_authorization_idempotency_key")
+  @@index([workspaceId, receiverIdentityId, createdAt(sort: Desc), id(sort: Desc)], map: "pix_automatic_authorization_receiver_list_idx")
+  @@index([workspaceId, payerIdentityId, createdAt(sort: Desc), id(sort: Desc)], map: "pix_automatic_authorization_payer_list_idx")
+  @@index([workspaceId, status], map: "pix_automatic_authorization_status_idx")
+  @@map("pix_automatic_authorization")
 }

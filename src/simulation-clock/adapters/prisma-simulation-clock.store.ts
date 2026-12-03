@@ -2,9 +2,11 @@ import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
 import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
+import { lockClockExclusive } from '../../persistence/clock-locks.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
+import { expireAuthorizationsWithin } from '../../pix-automatic/adapters/prisma-pix-automatic-authorization.store.js';
 import type { ClockPublishResult, ClockState, SimulationClockStore } from '../application/simulation-clock.service.js';
 import { type BusinessDate, CLOCK_TIME_ZONE, parseBusinessDate } from '../domain/business-date.js';
 
@@ -60,6 +62,8 @@ export class PrismaSimulationClockStore implements SimulationClockStore {
             if (workspace?.status !== 'ACTIVE') {
               return 'ARCHIVED' as const;
             }
+            // Espera as operações que dependem da data vigente; os efeitos da nova data entram nesta transação (DEV-054).
+            await lockClockExclusive(tx, access.workspaceId);
             const [row] = await tx.$queryRaw<{ id: string }[]>`
               INSERT INTO "simulation_clock_revision" ("workspace_id", "revision", "business_date", "created_by")
               VALUES (${access.workspaceId}::uuid, ${revision}::int, ${date}::date, ${access.identityId}::uuid)
@@ -73,6 +77,8 @@ export class PrismaSimulationClockStore implements SimulationClockStore {
               changed: true,
               correlationId,
             });
+            // Autorizações de PIX Automático vencidas pela nova data expiram; retroceder não reativa nada.
+            await expireAuthorizationsWithin(tx, access.workspaceId, date, correlationId);
             return 'PUBLISHED' as const;
           },
           { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 5_000, timeout: 10_000 },

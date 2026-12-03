@@ -552,6 +552,28 @@ O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a me
 - **Migração `20261214000000_pix_payment_modality`:** aditiva. As intenções já gravadas recebem `PIX_KEY` pelo valor padrão da coluna, que é retirado em seguida: toda inserção nova declara a modalidade.
 - **Sigilo:** nada de payload, chave, nome ou valor em logs, spans ou erros.
 
+## Autorização de PIX Automático (DEV-054)
+
+`src/pix-automatic/`: autorização de recorrência mensal entre dois clientes do mesmo workspace. Não movimenta saldo: ocorrências, worker e execução vêm depois.
+
+| Rota (só cliente; workspace e parte vêm da sessão) | Resultado |
+|---|---|
+| `POST /api/v1/pix/automatic/authorizations` com `Idempotency-Key` e `{ payerKeyType, payerKey, description, defaultAmount, suggestedLimit, dueDay, startDate, endDate? }` | 201 com a autorização `PENDING`; 200 na repetição da mesma chave e conteúdo; outro conteúdo, 409 `IDEMPOTENCY_CONFLICT` |
+| `GET /api/v1/pix/automatic/authorizations?role=&status=&limit=&cursor=` | `{ items, nextCursor }` com as autorizações em que o cliente é recebedor (`RECEIVER`) ou pagador (`PAYER`) |
+| `GET /api/v1/pix/automatic/authorizations/{authorizationId}` | A autorização, se o cliente é parte; senão 404 |
+| `POST …/{authorizationId}/approve` com `{ approvedLimit }` | Pagador: `PENDING → ACTIVE` com o limite que ele define |
+| `POST …/{authorizationId}/reject` | Pagador: `PENDING → REJECTED` |
+| `POST …/{authorizationId}/cancel` | Recebedor: `PENDING` ou `ACTIVE → CANCELLED`; pagador: `ACTIVE → CANCELLED` |
+
+- **Pagador pela chave (D40):** chave ativa do workspace, nos formatos do PIX por chave. Inexistente, de outra turma, excluída ou de pagador indisponível (conta bloqueada, identidade desativada): o mesmo 404 `PIX_KEY_NOT_FOUND`. Chave do próprio recebedor: 422 `PIX_AUTOMATIC_SELF_AUTHORIZATION`. Conta do recebedor bloqueada: 409 `ACCOUNT_BLOCKED`. Cada parte vê a outra mascarada (nome e CPF mascarado, ou e-mail mascarado).
+- **Termos:** periodicidade sempre mensal (sem campo); valores em texto com duas casas, maiores que zero; dia de vencimento de 1 a 31; descrição de 1 a 140 caracteres sem caracteres de controle. Contra a data simulada vigente, lida na transação: valor padrão acima do limite sugerido, data inicial anterior à vigente ou data final anterior à inicial dão 422 `PIX_AUTOMATIC_TERMS_INVALID` com os campos. Várias autorizações entre as mesmas partes são permitidas (D43).
+- **Limite (D41):** o pagador aprova com um limite entre o valor padrão e o limite sugerido (fora disso, 422 `PIX_AUTOMATIC_LIMIT_OUT_OF_RANGE`, continua `PENDING`). Depois da aprovação, nenhum campo muda; não há rota para alterar termos. Pagador com conta bloqueada não aprova (409 `ACCOUNT_BLOCKED`), mas rejeita e cancela.
+- **Transições:** só as da tabela; qualquer outra, inclusive sobre estados terminais, dá 409 `INVALID_STATE_TRANSITION`. O recebedor que tenta aprovar ou rejeitar recebe 403 `ACCESS_DENIED`. Repetir a mesma decisão já aplicada pela mesma parte (na aprovação, com o mesmo limite) devolve 200 com o estado atual, sem nova transição nem auditoria.
+- **Expiração pela data simulada (D37, D42):** quando o facilitador muda o relógio, a mesma transação expira (`EXPIRED`, por `SYSTEM`) as `PENDING` cuja data inicial ficou para trás e as `ACTIVE` cuja data final ficou para trás; na própria data ainda valem. Sem data final, só o cancelamento encerra. Retroceder o relógio não reativa nada. Cada expiração é auditada com o ator do sistema e o `correlationId` da mudança do relógio.
+- **Concorrência:** a mudança do relógio pega a trava exclusiva `finbank:clock:<id>` (`src/persistence/clock-locks.ts`); solicitação e decisões pegam a mesma trava compartilhada antes de travar a linha da autorização e só então leem a data. Assim, ou a operação vê a data nova, ou termina antes da expiração, e não há espera circular. Decisões simultâneas sobre a mesma autorização terminam num único estado.
+- **Banco (`20261215000000_pix_automatic_authorization`):** tabela `pix_automatic_authorization` com restrições de forma, unicidade da idempotência por recebedor, gatilho de criação (nasce `PENDING`, chave do pagador), gatilho de ciclo de vida (só as transições permitidas, termos imutáveis, limite só na aprovação, instante da mudança gravado pelo banco, sem remoção também para o dono). A execução lê, insere e atualiza só `status`, `approved_limit_cents` e `status_changed_by`.
+- **Auditoria e sigilo:** `PIX_AUTOMATIC_AUTHORIZATION_REQUEST`, `_APPROVE`, `_REJECT`, `_CANCEL` e `_EXPIRE`, só com identificadores. Nada de chave, CPF, e-mail, nome, descrição ou valores em logs, spans, erros ou auditoria.
+
 ## Relógio simulado (DEV-025)
 
 `src/simulation-clock/`: data de negócio por workspace (`YYYY-MM-DD`), independente do tempo real e sem conversão de fuso.
@@ -560,7 +582,7 @@ O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a me
 - **Rotas:** `GET` e `PATCH /api/v1/facilitator/workspaces/{workspaceId}/clock`, só para facilitador vinculado. A resposta traz `workspaceId`, `date`, `revision` e `timeZone`.
 - `PATCH` recebe `{ "baseRevision": n, "date": "YYYY-MM-DD" }`. Base diferente da vigente: 409 `CLOCK_CONFLICT`. Data inexistente, fora do formato ou fora de `2000-01-01`–`2099-12-31`: 422 `CLOCK_DATE_INVALID`, sem eco. Corpo fora do formato: 400. Workspace arquivado: 409 `WORKSPACE_ARCHIVED` (a consulta continua). Avançar e retroceder são aceitos, sem limite de passo; a mesma data vigente não grava nada.
 - Cada alteração grava a revisão seguinte (tabela `simulation_clock_revision`, só inserção também para o dono) e a auditoria `SIMULATION_CLOCK_CHANGE` na mesma transação; o vínculo é reconferido nela, e a trava compartilhada `finbank:workspace:<id>` (`src/persistence/workspace-locks.ts`, a mesma da execução financeira) serializa com o futuro arquivamento.
-- **Leitura por outros módulos:** `SimulationClockService.today(workspaceId)` devolve `{ date, revision }`; quem usar a data registra a revisão. Autenticação, sessões, credenciais temporárias, limite de tentativas e auditoria seguem o tempo real.
+- **Leitura por outros módulos:** `SimulationClockService.today(workspaceId)` devolve `{ date, revision }`; quem usar a data registra a revisão. Desde a DEV-054, a alteração também pega a trava exclusiva do relógio e expira, na mesma transação, as autorizações de PIX Automático vencidas pela nova data. Autenticação, sessões, credenciais temporárias, limite de tentativas e auditoria seguem o tempo real.
 
 ## Papéis no banco (DEV-012)
 
