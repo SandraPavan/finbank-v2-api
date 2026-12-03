@@ -598,21 +598,27 @@ describe('arquitetura do pagamento PIX', () => {
   });
 });
 
-describe('arquitetura do PIX Automático (DEV-054, DEV-055)', () => {
+describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
   const module = files.filter((f) => f.path.startsWith('pix-automatic/'));
 
   it('encontra os arquivos do módulo (sanidade do teste)', () => {
     expect(module.map((f) => f.path).sort()).toEqual([
+      'pix-automatic/adapters/cycle-requests.ts',
       'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
       'pix-automatic/adapters/transaction-checks.ts',
       'pix-automatic/application/pix-automatic-authorization.service.ts',
       'pix-automatic/application/pix-automatic-occurrence.service.ts',
+      'pix-automatic/application/pix-automatic-processing.service.ts',
       'pix-automatic/domain/authorization.ts',
       'pix-automatic/domain/occurrence.ts',
+      'pix-automatic/domain/processing.ts',
       'pix-automatic/http/pix-automatic-authorization.controller.ts',
       'pix-automatic/http/pix-automatic-occurrence.controller.ts',
       'pix-automatic/pix-automatic.module.ts',
+      'pix-automatic/worker/heartbeat.ts',
+      'pix-automatic/worker/run-worker.ts',
     ]);
   });
 
@@ -620,7 +626,7 @@ describe('arquitetura do PIX Automático (DEV-054, DEV-055)', () => {
     for (const file of module.filter((f) => /^pix-automatic\/(domain|application)\//.test(f.path))) {
       for (const spec of imports(file.text)) {
         expect(spec, file.path).toMatch(
-          /^\.\.\/domain\/|^\.\/pix-automatic-authorization\.service\.js$|^\.\/authorization\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^node:crypto$/,
+          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/authorization\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^node:crypto$/,
         );
       }
       expect(file.text, file.path).not.toMatch(/new Date\(\)|Date\.now|console\.|Logger/);
@@ -637,11 +643,44 @@ describe('arquitetura do PIX Automático (DEV-054, DEV-055)', () => {
 
   it('só a raiz compõe o módulo; o relógio usa apenas a expiração e a sincronização dos adaptadores; o contrato HTTP lê só constantes do domínio', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-automatic/') && imports(f.text).some((s) => /\/pix-automatic\//.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts', 'simulation-clock/adapters/prisma-simulation-clock.store.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts', 'simulation-clock/adapters/prisma-simulation-clock.store.ts', 'worker-healthcheck.ts', 'worker.ts']);
     const clock = files.find((f) => f.path === 'simulation-clock/adapters/prisma-simulation-clock.store.ts')?.text ?? '';
     expect(clock).toMatch(/import \{ expireAuthorizationsWithin \} from '\.\.\/\.\.\/pix-automatic\/adapters\/prisma-pix-automatic-authorization\.store\.js'/);
     expect(clock).toMatch(/import \{ syncOccurrencesWithin \} from '\.\.\/\.\.\/pix-automatic\/adapters\/prisma-pix-automatic-occurrence\.store\.js'/);
     expect(imports(files.find((f) => f.path === 'http/openapi.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/authorization.js', '../pix-automatic/domain/occurrence.js']);
+  });
+
+  it('worker (DEV-056): laço sem NestJS, Prisma nem HTTP; entrada com composição manual dos mesmos adaptadores, sem porta', () => {
+    for (const file of module.filter((f) => f.path.startsWith('pix-automatic/worker/'))) {
+      for (const spec of imports(file.text)) {
+        expect(spec, file.path).toMatch(/^node:(crypto|fs|os|path|timers\/promises)$|^\.\.\/application\/pix-automatic-processing\.service\.js$|^\.\.\/\.\.\/observability\/log\.js$/);
+      }
+    }
+    const worker = files.find((f) => f.path === 'worker.ts')?.text ?? '';
+    expect(imports(worker).filter((s) => /@nestjs|express|node:http|http\//.test(s))).toEqual([]);
+    expect(worker).not.toMatch(/\.listen\(|createServer/);
+    expect(worker).toMatch(/new PrismaPixAutomaticProcessingStore\(/);
+    expect(worker).toMatch(/new ProvisionalClaimExecutor\(/);
+    expect(worker).toMatch(/process\.once\('SIGTERM'/);
+    // O processamento usa a mesma sincronização da varredura e do relógio (sem duplicar regra).
+    const processing = module.find((f) => f.path.endsWith('prisma-pix-automatic-processing.store.ts'))?.text ?? '';
+    expect(processing).toMatch(/import \{ syncOccurrencesWithin \} from '\.\/prisma-pix-automatic-occurrence\.store\.js'/);
+  });
+
+  it('reivindicação (DEV-056): uso do workspace, pausa e relógio antes das linhas; SKIP LOCKED; nova reivindicação só se livre', () => {
+    const adapter = module.find((f) => f.path.endsWith('prisma-pix-automatic-processing.store.ts'))?.text ?? '';
+    const processable = adapter.slice(adapter.indexOf('async function processableIn('));
+    expect(processable.indexOf('lockWorkspaceUse(')).toBeLessThan(processable.indexOf('lockPauseShared('));
+    const claim = adapter.slice(adapter.indexOf('  claim(workspaceId'));
+    expect(claim.indexOf('processableIn(')).toBeLessThan(claim.indexOf('lockClockShared('));
+    expect(claim.indexOf('lockClockShared(')).toBeLessThan(claim.indexOf('FOR UPDATE OF o SKIP LOCKED'));
+    expect(claim).toMatch(/WHERE "pix_automatic_claim"\."released_at" IS NOT NULL OR "pix_automatic_claim"\."lease_expires_at" <= clock_timestamp\(\)/);
+    const release = adapter.slice(adapter.indexOf('async release('), adapter.indexOf('async renew('));
+    expect(release).toMatch(/"fencing_token" = \$\{claim\.fencingToken\} AND "released_at" IS NULL/);
+    const pause = adapter.slice(adapter.indexOf('  setPaused('));
+    expect(pause.indexOf('facilitatorIn(')).toBeLessThan(pause.indexOf('lockPauseExclusive('));
+    // O lease segue o tempo real do banco, nunca a data simulada.
+    expect(adapter).not.toMatch(/lease_expires_at"?\s*[<>=]+\s*\$\{|business_date/);
   });
 
   it('a trava do relógio vem antes das linhas: compartilhada nas decisões e na solicitação, exclusiva na mudança do relógio', () => {
@@ -723,7 +762,10 @@ describe('arquitetura dos logs (DEV-046)', () => {
       .filter((f) => !f.path.startsWith('observability/') && imports(f.text).some((s) => /\/observability\/(log|json-log|nest-log|observability\.module)\.js$/.test(s)))
       .map((f) => f.path)
       .sort();
-    expect(users).toEqual(['app.module.ts', 'config/app-config.ts', 'health/health.service.ts', 'http/access-log.ts', 'http/configure-http.ts', 'http/problem.filter.ts', 'main.ts', 'telemetry.ts']);
+    expect(users).toEqual([
+      'app.module.ts', 'config/app-config.ts', 'config/worker-config.ts', 'health/health.service.ts', 'http/access-log.ts', 'http/configure-http.ts',
+      'http/problem.filter.ts', 'main.ts', 'pix-automatic/worker/run-worker.ts', 'start-telemetry.ts', 'telemetry-worker.ts', 'telemetry.ts', 'worker.ts',
+    ]);
   });
 
   it('spans (DEV-047): domínio e aplicação nunca usam a telemetria; só adaptadores, rotas, a guarda e o preload', () => {
@@ -731,14 +773,15 @@ describe('arquitetura dos logs (DEV-046)', () => {
     expect(users).toEqual([
       'access/http/access.guard.ts', 'authentication/http/authentication.controller.ts', 'br-code/http/br-code.controller.ts', 'http/access-log.ts',
       'payment-execution/adapters/prisma-payment-execution.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts',
-      'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts', 'reconciliation/adapters/prisma-integrity.store.ts', 'telemetry.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
+      'pix-payment/adapters/prisma-pix-payment.store.ts', 'reconciliation/adapters/prisma-integrity.store.ts', 'start-telemetry.ts',
     ]);
     expect(users.filter((p) => /\/(domain|application)\//.test(p))).toEqual([]);
   });
 
   it('só o preload inicia o SDK, registra instrumentações e cria exporter', () => {
     const sdk = files.filter((f) => imports(f.text).some((s) => /^@opentelemetry\/(sdk-trace|exporter-|instrumentation|context-async-hooks|resources|core)/.test(s))).map((f) => f.path).sort();
-    expect(sdk).toEqual(['observability/attribute-filter.ts', 'telemetry.ts']);
+    expect(sdk).toEqual(['observability/attribute-filter.ts', 'start-telemetry.ts']);
   });
 
   it('a anotação de resultado só é usada pelos controllers (pasta http) e pela guarda de acesso', () => {

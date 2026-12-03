@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadAppConfig } from '../../src/config/app-config.js';
+import { loadWorkerConfig } from '../../src/config/worker-config.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const SRC = join(ROOT, 'src');
@@ -87,11 +88,29 @@ describe('guarda de simulação: dependências e configuração', () => {
     ]);
   });
 
-  it('process.env só é lido inteiro na entrada da API e, por nome, em variáveis revisadas', () => {
+  it('a configuração do worker (DEV-056) lê exatamente as variáveis revisadas, nenhuma de integração externa', () => {
+    const read = new Set<string>();
+    const base: Record<string, string | undefined> = { DATABASE_URL: 'postgresql://usuario:senha@localhost:5432/finbank' };
+    const env = new Proxy(base, {
+      get(target, key) {
+        if (typeof key === 'string') {
+          read.add(key);
+        }
+        return typeof key === 'string' ? target[key] : undefined;
+      },
+    });
+    loadWorkerConfig(env);
+    expect([...read].sort()).toEqual([
+      'DATABASE_URL', 'FINBANK_ENVIRONMENT', 'LOG_LEVEL', 'TRACE_EXPORTER', 'TRACE_OTLP_ENDPOINT', 'TRACE_SAMPLE_RATIO',
+      'WORKER_CLAIM_BATCH', 'WORKER_CYCLE_SECONDS', 'WORKER_LEASE_SECONDS', 'WORKER_WAKE_POLL_MS',
+    ]);
+  });
+
+  it('process.env só é lido inteiro nas entradas da API e do worker e, por nome, em variáveis revisadas', () => {
     const whole = files.filter((f) => /process\.env(?![.[\w])/.test(f.text)).map((f) => f.path);
-    expect(whole).toEqual(['main.ts', 'telemetry.ts']);
+    expect(whole).toEqual(['main.ts', 'start-telemetry.ts', 'worker.ts']);
     const named = files.flatMap((f) => [...f.text.matchAll(/process\.env(?:\.([A-Za-z_]\w*)|\[['"]([^'"]+)['"]\])/g)].map((m) => `${f.path}:${m[1] ?? m[2] ?? ''}`)).sort();
-    expect(named).toEqual(['admin.ts:DATABASE_URL', 'admin.ts:TEMPORARY_CREDENTIAL_HOURS', 'healthcheck.ts:PORT', 'telemetry.ts:FINBANK_ENVIRONMENT']);
+    expect(named).toEqual(['admin.ts:DATABASE_URL', 'admin.ts:TEMPORARY_CREDENTIAL_HOURS', 'healthcheck.ts:PORT', 'start-telemetry.ts:FINBANK_ENVIRONMENT']);
   });
 
   it('nenhum nome de variável ou constante sugere integração externa', () => {

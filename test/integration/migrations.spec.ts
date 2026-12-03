@@ -78,7 +78,11 @@ describe('migrações Prisma em banco descartável', () => {
         'model PasswordCredential',
         'model PaymentOperation',
         'model PixAutomaticAuthorization',
+        'model PixAutomaticClaim',
+        'model PixAutomaticCycleRequest',
         'model PixAutomaticOccurrence',
+        'model PixAutomaticProcessingRevision',
+        'model PixAutomaticWorkspaceCycle',
         'model PixKey',
         'model PixPayment',
         'model ReconciliationRun',
@@ -127,6 +131,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261214000000_pix_payment_modality', finished: true },
       { migration_name: '20261215000000_pix_automatic_authorization', finished: true },
       { migration_name: '20261216000000_pix_automatic_occurrence', finished: true },
+      { migration_name: '20261217000000_pix_automatic_processing', finished: true },
     ]);
   });
 
@@ -135,7 +140,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(28);
+    expect(rows[0]?.total).toBe(29);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -170,7 +175,11 @@ describe('migrações Prisma em banco descartável', () => {
       'password_credential',
       'payment_operation',
       'pix_automatic_authorization',
+      'pix_automatic_claim',
+      'pix_automatic_cycle_request',
       'pix_automatic_occurrence',
+      'pix_automatic_processing_revision',
+      'pix_automatic_workspace_cycle',
       'pix_key',
       'pix_payment',
       'reconciliation_run',
@@ -223,7 +232,11 @@ describe('migrações Prisma em banco descartável', () => {
       'payment_operation_modality_transfer',
       'payment_operation_reversal_link',
       'pix_automatic_authorization_shape',
+      'pix_automatic_claim_shape',
+      'pix_automatic_cycle_request_shape',
       'pix_automatic_occurrence_shape',
+      'pix_automatic_processing_revision_shape',
+      'pix_automatic_workspace_cycle_shape',
       'pix_key_shape',
       'pix_payment_shape',
       'reconciliation_run_shape',
@@ -280,9 +293,15 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'pix_automatic_authorization_creation', deferred: false },
       { tgname: 'pix_automatic_authorization_lifecycle', deferred: false },
       { tgname: 'pix_automatic_authorization_no_truncate', deferred: false },
+      { tgname: 'pix_automatic_claim_lifecycle', deferred: false },
+      { tgname: 'pix_automatic_claim_no_truncate', deferred: false },
+      { tgname: 'pix_automatic_cycle_request_immutable', deferred: false },
+      { tgname: 'pix_automatic_cycle_request_no_truncate', deferred: false },
       { tgname: 'pix_automatic_occurrence_creation', deferred: false },
       { tgname: 'pix_automatic_occurrence_lifecycle', deferred: false },
       { tgname: 'pix_automatic_occurrence_no_truncate', deferred: false },
+      { tgname: 'pix_automatic_processing_revision_immutable', deferred: false },
+      { tgname: 'pix_automatic_processing_revision_no_truncate', deferred: false },
       { tgname: 'pix_key_active_limit', deferred: false },
       { tgname: 'pix_key_lifecycle', deferred: false },
       { tgname: 'pix_key_no_truncate', deferred: false },
@@ -314,6 +333,9 @@ describe('migrações Prisma em banco descartável', () => {
     const partial = await db.client.$queryRaw<{ indexdef: string }[]>`
       SELECT indexdef FROM pg_indexes WHERE indexname = 'account_one_contra_per_workspace'`;
     expect(partial[0]?.indexdef).toMatch(/UNIQUE INDEX .*\(workspace_id\) WHERE \(kind = 'CONTRA'/);
+    const wake = await db.client.$queryRaw<{ indexdef: string }[]>`
+      SELECT indexdef FROM pg_indexes WHERE indexname = 'pix_automatic_cycle_request_pending_idx'`;
+    expect(wake[0]?.indexdef).toMatch(/\(requested_at\) WHERE \(consumed_at IS NULL\)/);
 
     const holds = await db.client.$queryRaw<{ indexdef: string }[]>`
       SELECT indexdef FROM pg_indexes WHERE indexname IN ('integrity_hold_one_active_account', 'integrity_hold_one_active_workspace') ORDER BY indexname`;

@@ -17,6 +17,7 @@ export const SPAN_ATTRIBUTES: ReadonlySet<string> = new Set([
   'finbank.workspace_id',
   'finbank.modality',
   'finbank.count',
+  'finbank.correlation_id',
 ]);
 
 const SAFE_TEXT = /^[\p{L}\p{N} ._:/,(){}'-]{1,200}$/u;

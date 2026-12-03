@@ -5,6 +5,8 @@ export type LogSink = (line: string) => void;
 
 const RANK: Readonly<Record<LogLevel, number>> = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 export const SERVICE = 'finbank-v2-api';
+/** Nome do processo do worker de PIX Automático (DEV-056) nos logs e traces. */
+export const WORKER_SERVICE = 'finbank-v2-worker';
 /**
  * Texto curto de um conjunto restrito: letras, dígitos, espaço e pontuação de identificadores e rotas. Sem `@`, `=`, `?`,
  * `&`, aspas duplas ou quebras de linha: e-mails, consultas, cookies e cabeçalhos não passam, mesmo por descuido.
@@ -28,12 +30,14 @@ export class JsonLog implements EventLog {
   private readonly environment: string;
   private readonly sink: LogSink;
   private readonly clock: () => Date;
+  private readonly service: string;
 
-  constructor(options: { readonly level: LogLevel; readonly environment: string; readonly sink?: LogSink; readonly clock?: () => Date }) {
+  constructor(options: { readonly level: LogLevel; readonly environment: string; readonly sink?: LogSink; readonly clock?: () => Date; readonly service?: string }) {
     this.level = options.level;
     this.environment = options.environment;
     this.sink = options.sink ?? stdoutSink;
     this.clock = options.clock ?? (() => new Date());
+    this.service = options.service ?? SERVICE;
   }
 
   enabled(level: Severity): boolean {
@@ -47,7 +51,7 @@ export class JsonLog implements EventLog {
     try {
       const entry: Record<string, string | number> = {
         timestamp: this.clock().toISOString(),
-        service: SERVICE,
+        service: this.service,
         environment: this.environment,
         level,
         event,

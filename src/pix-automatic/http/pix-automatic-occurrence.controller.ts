@@ -7,6 +7,7 @@ import type { HttpRequest } from '../../http/http-types.js';
 import { correlationIdOf } from '../../http/problem.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { type OccurrencePage, type OccurrenceView, PixAutomaticOccurrenceService, type SyncCounts } from '../application/pix-automatic-occurrence.service.js';
+import { PixAutomaticSchedulerService, type ProcessingStateView } from '../application/pix-automatic-processing.service.js';
 import { InvalidAuthorizationRequestError } from '../domain/authorization.js';
 import { PixAutomaticProblemFilter } from './pix-automatic-authorization.controller.js';
 
@@ -46,15 +47,26 @@ export class PixAutomaticOccurrenceController {
   }
 }
 
+/** Sem corpo (ou objeto vazio) e sem consulta, nas ações do facilitador. */
+function requireEmpty(body: unknown, query: Record<string, unknown>): void {
+  if (Object.keys(query).length > 0 || !(body === undefined || (typeof body === 'object' && body !== null && !Array.isArray(body) && Object.keys(body).length === 0))) {
+    throw new InvalidAuthorizationRequestError([]);
+  }
+}
+
 /**
- * Ocorrências do workspace pelo facilitador vinculado (baseline 04 §18): consulta e varredura que gera as competências
- * e atualiza a elegibilidade agora. Não há rota para processar ou forçar pagamento.
+ * Ocorrências do workspace pelo facilitador vinculado (baseline 04 §18): consulta, varredura que gera as competências,
+ * atualiza a elegibilidade agora e pede um ciclo imediato ao worker (D50), e estado, pausa e retomada do processamento
+ * da turma (D49). Não há rota para processar ou forçar pagamento.
  */
 @Controller(`api/v1/facilitator/workspaces/:${WORKSPACE_PARAM}`)
 @FacilitatorWorkspaceAccess()
 @UseFilters(IdentityProblemFilter, PixAutomaticProblemFilter)
 export class FacilitatorPixAutomaticController {
-  constructor(private readonly occurrences: PixAutomaticOccurrenceService) {}
+  constructor(
+    private readonly occurrences: PixAutomaticOccurrenceService,
+    private readonly scheduler: PixAutomaticSchedulerService,
+  ) {}
 
   @Get('pix/automatic/occurrences')
   list(@CurrentWorkspace() access: WorkspaceAccess, @Query() query: Record<string, unknown>): Promise<OccurrencePage> {
@@ -64,11 +76,39 @@ export class FacilitatorPixAutomaticController {
   @Post('scheduler/rescan')
   @HttpCode(200)
   async rescan(@CurrentWorkspace() access: WorkspaceAccess, @Body() body: unknown, @Query() query: Record<string, unknown>, @Req() request: HttpRequest): Promise<SyncCounts> {
-    if (Object.keys(query).length > 0 || !(body === undefined || (typeof body === 'object' && body !== null && !Array.isArray(body) && Object.keys(body).length === 0))) {
-      throw new InvalidAuthorizationRequestError([]);
-    }
+    requireEmpty(body, query);
     const counts = await this.occurrences.rescan(access, correlationIdOf(request));
     noteOutcome(request, { result: 'DONE' });
     return counts;
+  }
+
+  /** Estado do processamento da turma: pausado, última mudança, último ciclo e reivindicações vigentes. */
+  @Get('scheduler')
+  state(@CurrentWorkspace() access: WorkspaceAccess, @Query() query: Record<string, unknown>): Promise<ProcessingStateView> {
+    if (Object.keys(query).length > 0) {
+      throw new InvalidAuthorizationRequestError([]);
+    }
+    return this.scheduler.state(access);
+  }
+
+  /** Pausa da turma: nenhuma reivindicação nova; a tentativa em curso termina. Repetida, não muda nada. */
+  @Post('scheduler/pause')
+  @HttpCode(200)
+  pause(@CurrentWorkspace() access: WorkspaceAccess, @Body() body: unknown, @Query() query: Record<string, unknown>, @Req() request: HttpRequest): Promise<ProcessingStateView> {
+    return this.setPaused(access, true, body, query, request);
+  }
+
+  /** Retomada da turma: volta a reivindicar no ciclo seguinte. Repetida, não muda nada. */
+  @Post('scheduler/resume')
+  @HttpCode(200)
+  resume(@CurrentWorkspace() access: WorkspaceAccess, @Body() body: unknown, @Query() query: Record<string, unknown>, @Req() request: HttpRequest): Promise<ProcessingStateView> {
+    return this.setPaused(access, false, body, query, request);
+  }
+
+  private async setPaused(access: WorkspaceAccess, paused: boolean, body: unknown, query: Record<string, unknown>, request: HttpRequest): Promise<ProcessingStateView> {
+    requireEmpty(body, query);
+    const result = await this.scheduler.setPaused(access, paused, correlationIdOf(request));
+    noteOutcome(request, { result: result.replayed ? 'REPLAYED' : 'CHANGED' });
+    return result.state;
   }
 }

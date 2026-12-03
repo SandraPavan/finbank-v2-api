@@ -42,6 +42,7 @@ const AFTER = [
   '20261214000000_pix_payment_modality',
   '20261215000000_pix_automatic_authorization',
   '20261216000000_pix_automatic_occurrence',
+  '20261217000000_pix_automatic_processing',
 ];
 
 const WS = '11111111-1111-4111-8111-111111111111';

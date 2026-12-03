@@ -83,6 +83,20 @@ const customerState = (operationId: string, summary: string) => ({
   },
 });
 
+const schedulerChange = (operationId: string, summary: string) => ({
+  post: {
+    operationId,
+    summary,
+    security: SESSION_SECURITY,
+    parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, ...CSRF_PARAMETER],
+    requestBody: { required: false, content: json('PixAutomaticNoData') },
+    responses: {
+      200: { description: 'Estado do processamento depois do pedido', headers: CORRELATION, content: json('PixAutomaticScheduler') },
+      ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED'),
+    },
+  },
+});
+
 const decision = (operationId: string, summary: string) => ({
   post: {
     operationId,
@@ -926,7 +940,7 @@ export const OPENAPI_DOCUMENT = {
     '/api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan': {
       post: {
         operationId: 'rescanPixAutomaticOccurrences',
-        summary: 'Varredura controlada: gera as competências devidas e atualiza a elegibilidade pela data simulada vigente, sem processar nem movimentar saldo; repetir não duplica',
+        summary: 'Varredura controlada: gera as competências devidas, atualiza a elegibilidade pela data simulada vigente e pede ao worker um ciclo imediato da turma, com a mesma correlação; sem movimentar saldo; repetir não duplica',
         security: SESSION_SECURITY,
         parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, ...CSRF_PARAMETER],
         requestBody: { required: false, content: json('PixAutomaticNoData') },
@@ -936,6 +950,26 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/facilitator/workspaces/{workspaceId}/scheduler': {
+      get: {
+        operationId: 'getPixAutomaticScheduler',
+        summary: 'Estado do processamento do PIX Automático da turma: pausado, última mudança, último ciclo do worker e reivindicações vigentes; somente leitura',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }],
+        responses: {
+          200: { description: 'Estado do processamento', headers: CORRELATION, content: json('PixAutomaticScheduler') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/scheduler/pause': schedulerChange(
+      'pausePixAutomaticScheduler',
+      'Pausa o processamento da turma: nenhuma reivindicação nova; a tentativa em curso termina; repetir não muda nada',
+    ),
+    '/api/v1/facilitator/workspaces/{workspaceId}/scheduler/resume': schedulerChange(
+      'resumePixAutomaticScheduler',
+      'Retoma o processamento da turma no ciclo seguinte do worker; repetir não muda nada',
+    ),
     '/api/v1/facilitator/workspaces/{workspaceId}/customers/{customerId}/pix-keys': {
       get: {
         operationId: 'listCustomerPixKeys',
@@ -1386,6 +1420,12 @@ export const OPENAPI_DOCUMENT = {
       PixAutomaticOccurrencePage: fields({
         items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticOccurrence' } },
         nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
+      }),
+      PixAutomaticScheduler: fields({
+        paused: { type: 'boolean' },
+        changedAt: { type: ['string', 'null'], format: 'date-time', description: 'Última pausa ou retomada; null se nunca mudou' },
+        lastCycleAt: { type: ['string', 'null'], format: 'date-time', description: 'Último ciclo do worker na turma' },
+        activeClaims: { type: 'integer', minimum: 0, description: 'Reivindicações com lease vigente' },
       }),
       PixAutomaticRescan: fields({
         generated: { type: 'integer', minimum: 0 },

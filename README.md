@@ -32,6 +32,7 @@ npm run lint                  # prisma generate + ESLint (typescript-eslint com 
 npm run typecheck             # prisma generate + tsc --noEmit (src, test e configs)
 npm run build                 # prisma generate + compila src/ para dist/
 npm start                     # node --import ./dist/telemetry.js dist/main.js, carregando .env se existir (requer build)
+npm run start:worker          # worker do PIX Automático: node --import ./dist/telemetry-worker.js dist/worker.js (requer build)
 npm test                      # testes unitários (sem Docker)
 npm run test:integration      # integração com PostgreSQL real descartável (requer Docker em execução)
 npm run prisma:migrate:deploy # aplica migrações pendentes no banco de DATABASE_URL
@@ -86,6 +87,15 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
 | `TRACE_OTLP_ENDPOINT` | — | Obrigatória com `otlp`: URL `http(s)` para a própria máquina (`localhost`, `127.0.0.1`, `[::1]`) ou para um serviço interno do ambiente (nome sem ponto, como `otel-collector`). Destino externo, IP de rede ou credencial na URL encerram com código 1 |
 | `TRACE_SAMPLE_RATIO` | `1` | De 0 a 1 (até quatro casas): fração de traces novos amostrados quando há exportação |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` ou `silent` (desliga); nível mínimo dos logs estruturados. Inválido encerra com código 1 |
+
+O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as três `TRACE_*` e as variáveis abaixo. Valor fora do limite encerra com código 1, sem ecoar o valor.
+
+| Variável | Padrão | Regra |
+|---|---|---|
+| `WORKER_CYCLE_SECONDS` | `30` | Inteiro de 1 a 3600: intervalo do ciclo completo |
+| `WORKER_LEASE_SECONDS` | `60` | Inteiro de 1 a 600: duração da reivindicação de uma ocorrência, pelo tempo real do banco |
+| `WORKER_CLAIM_BATCH` | `50` | Inteiro de 1 a 500: ocorrências reivindicadas por workspace a cada ciclo |
+| `WORKER_WAKE_POLL_MS` | `1000` | Inteiro de 100 a 10000: intervalo da consulta aos pedidos de ciclo imediato da varredura |
 
 ## Logs estruturados (DEV-046)
 
@@ -576,14 +586,14 @@ O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a me
 
 ## Ocorrências de PIX Automático (DEV-055)
 
-Uma ocorrência por competência mensal (`YYYY-MM`) de cada autorização `ACTIVE`. Não processa nem movimenta saldo: worker e execução vêm depois.
+Uma ocorrência por competência mensal (`YYYY-MM`) de cada autorização `ACTIVE`. Não movimenta saldo; o processamento é do worker (DEV-056) e a execução financeira vem depois.
 
 | Rota | Resultado |
 |---|---|
 | `GET /api/v1/pix/automatic/authorizations/{authorizationId}/occurrences?status=&limit=&cursor=` | Recebedor e pagador: `{ items, nextCursor }`, do vencimento mais recente para o mais antigo; quem não é parte, 404 |
 | `PATCH /api/v1/pix/automatic/occurrences/{occurrenceId}/amount` com `{ amount }` | Recebedor: novo valor enquanto `SCHEDULED` ou `DUE`, até o limite aprovado (acima, 422 `PIX_AUTOMATIC_AMOUNT_ABOVE_LIMIT`); o mesmo valor devolve 200 sem gravar; pagador 403; cancelada 409 `INVALID_STATE_TRANSITION` |
 | `GET /api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences?status=&limit=&cursor=` | Facilitador vinculado: ocorrências do workspace, só identificadores, competência, vencimento, valor e estado |
-| `POST /api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan` | Facilitador vinculado: gera e atualiza a elegibilidade agora pela data vigente; `{ generated, due, scheduled }`; workspace arquivado, 409 |
+| `POST /api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan` | Facilitador vinculado: gera e atualiza a elegibilidade agora pela data vigente e, desde a DEV-056, pede ao worker um ciclo imediato da turma com a mesma correlação; `{ generated, due, scheduled }`; workspace arquivado, 409 |
 
 - **Vencimento:** o dia de vencimento da autorização; no mês sem esse dia, o último dia do mês (dia 31 → 28 ou 29 de fevereiro, 30 de abril). O dia guardado na autorização não muda.
 - **Geração (D44, D45):** na aprovação, a cada mudança do relógio e na varredura, todas as competências com vencimento até a data simulada e mais a primeira futura. A primeira competência é a do primeiro vencimento igual ou posterior à data inicial; nenhuma vence depois da data final. Num salto de vários meses, uma por competência, sem consolidar. A restrição única `(workspace_id, authorization_id, competence)` impede duplicata, também sob concorrência, e não há substituta na competência de uma cancelada (D39).
@@ -593,6 +603,29 @@ Uma ocorrência por competência mensal (`YYYY-MM`) de cada autorização `ACTIV
 - **Volume:** a geração é feita numa única inserção por transação. Um salto de 2027 a 2099 com 20 autorizações (17.520 ocorrências) cabe na transação do relógio, medido nos testes de integração.
 - **Banco (`20261216000000_pix_automatic_occurrence`):** tabela `pix_automatic_occurrence` com forma (valor positivo, competência igual ao mês do vencimento), gatilho de criação (só para autorização `ACTIVE`, valor até o limite) e de ciclo de vida (`SCHEDULED ↔ DUE`, `SCHEDULED | DUE → CANCELLED`; valor só antes do processamento e até o limite; competência e vencimento imutáveis; instantes pelo banco; sem remoção, também para o dono). Os estados `PROCESSING`, `COMPLETED` e `REJECTED` existem no enum, mas o gatilho os recusa até a história que os usar. A execução atualiza só `status`, `amount_cents` e `status_changed_by`.
 - **Auditoria e sigilo:** `PIX_AUTOMATIC_OCCURRENCE_GENERATE` (uma por autorização por geração, pelo sistema, com o `correlationId` da aprovação, da mudança do relógio ou da varredura), `PIX_AUTOMATIC_OCCURRENCE_ADJUST` e `PIX_AUTOMATIC_SCHEDULER_RESCAN`, só com identificadores. A mudança de elegibilidade não tem auditoria própria: a mudança do relógio já é auditada, e a linha guarda estado e instante.
+
+## Worker do PIX Automático (DEV-056)
+
+Processo próprio, sem HTTP: `src/worker.ts`, iniciado com o preload `src/telemetry-worker.ts` (`npm run start:worker`; no Compose, serviço `worker`). Composição manual dos mesmos adaptadores e casos de uso da API, sem NestJS; conecta pelo usuário de execução.
+
+- **Ciclo (AC-02):** a cada `WORKER_CYCLE_SECONDS`, para cada workspace `ACTIVE`, não pausado e com autorização `ACTIVE` ou ocorrência aberta: gera as competências e atualiza a elegibilidade com a mesma função da varredura e do relógio (`syncOccurrencesWithin`, mesma ordem de travas) e reivindica as ocorrências `DUE`. Workspace arquivado não é processado. A falha de um workspace não impede os demais e é registrada em `worker.cycle_failed`.
+- **Reivindicação (D48):** uma linha por ocorrência em `pix_automatic_claim`, com identidade opaca do processo (`w-` + 16 hex), fencing token (1 na primeira e +1 a cada nova), revisão do relógio vigente e lease pelo tempo real do banco (`clock_timestamp()`), nunca pela data simulada. As ocorrências livres (sem reivindicação, liberada ou com lease vencido) são travadas com `FOR UPDATE … SKIP LOCKED` e a linha só é reaproveitada se continuar livre (`ON CONFLICT … DO UPDATE … WHERE`): dois workers, ou dois ciclos, nunca pegam a mesma. Liberação e renovação exigem o token vigente; com o antigo, nada muda. A reivindicação não é compromisso financeiro (§20).
+- **Executor provisório:** nesta versão, cada reivindicação só é liberada, sem mudar estado nem valor da ocorrência e sem saldo, operação ou lançamento. A mesma ocorrência `DUE` é reivindicada de novo a cada ciclo até a execução financeira: uma reivindicação e uma liberação por ocorrência `DUE` e por ciclo (no teste de volume, 200 reivindicações em poucas dezenas de milissegundos).
+- **Pausa por workspace (D49):** pega a trava exclusiva da pausa da turma, que as reivindicações pegam em modo compartilhado. Depois da resposta, nenhuma reivindicação nova acontece; a que já foi feita termina. Revisões só de inserção em `pix_automatic_processing_revision`.
+- **Ciclo imediato (D50):** a varredura grava um pedido em `pix_automatic_cycle_request` na mesma transação. O worker consulta os pedidos a cada `WORKER_WAKE_POLL_MS`, consome cada um uma vez (`SKIP LOCKED`) e processa a turma com a correlação da varredura. Com a turma pausada, o pedido é consumido e nada é reivindicado.
+- **Encerramento:** SIGTERM ou SIGINT impede novos workspaces e ciclos, conclui as reivindicações já feitas e fecha a conexão. Um pedido consumido e não processado por causa da parada é coberto pelo ciclo periódico seguinte.
+- **Saúde:** o laço grava um batimento em `<tmpdir>/finbank-v2-worker.heartbeat`; `node dist/worker-healthcheck.js` sai com 0 só com batimento dos últimos 60 s (limite técnico, não é meta).
+- **Observabilidade:** spans `pix.automatic.cycle` e `pix.automatic.claim` (traces próprios, com `finbank.workspace_id`, `finbank.count`, `finbank.result` e `finbank.correlation_id`, que liga o ciclo à varredura) e `pix.automatic.scheduler.pause`. Logs `worker.started`, `worker.cycle`, `worker.cycle_failed` e `worker.stopped`, com `service: finbank-v2-worker`, pela mesma lista de permissão. Falha do exportador não altera o processamento.
+
+| Rota | Resultado |
+|---|---|
+| `GET /api/v1/facilitator/workspaces/{workspaceId}/scheduler` | Facilitador vinculado: `{ paused, changedAt, lastCycleAt, activeClaims }`, sem dados pessoais; legível também com o workspace arquivado |
+| `POST /api/v1/facilitator/workspaces/{workspaceId}/scheduler/pause` | Pausa a turma; repetida, devolve o estado sem gravar; arquivado, 409 `WORKSPACE_ARCHIVED` |
+| `POST /api/v1/facilitator/workspaces/{workspaceId}/scheduler/resume` | Retoma no ciclo seguinte; repetida, devolve o estado sem gravar; arquivado, 409 |
+
+Cliente 403, facilitador sem vínculo 404, sem sessão 401; corpo diferente de vazio ou `{}`, ou parâmetros de consulta, 400. Não há rota para forçar processamento. Auditoria `PIX_AUTOMATIC_SCHEDULER_PAUSE` e `_RESUME` (recurso `WORKSPACE`), só quando o estado muda.
+
+- **Banco (`20261217000000_pix_automatic_processing`):** `pix_automatic_claim` com gatilho de ciclo de vida (token 1 só para ocorrência `DUE`; nova reivindicação só com a anterior liberada ou o lease vencido e com token maior; mesmo token só libera uma vez ou renova o lease vigente; ocorrência e workspace imutáveis; sem remoção). Revisões da pausa e pedidos de ciclo são só de inserção (o pedido é marcado consumido uma vez); `pix_automatic_workspace_cycle` guarda o último ciclo por turma. Correlação no formato da auditoria. A execução só tem as colunas usadas; identificadores e instantes vêm do banco.
 
 ## Relógio simulado (DEV-025)
 
@@ -681,7 +714,7 @@ DATABASE_URL=<url do dono> npm run admin -- integrity release --alias minha-turm
 - `deps`: `npm ci` com dependências de desenvolvimento;
 - `build`: `npm run build`;
 - `migrate`: `prisma migrate deploy`, com o schema engine da plataforma baixado no build e `openssl`;
-- `runtime`: `npm ci --omit=dev`, usuário `node`, `node --import ./dist/telemetry.js dist/main.js`, porta 3000.
+- `runtime`: `npm ci --omit=dev`, usuário `node`, `node --import ./dist/telemetry.js dist/main.js`, porta 3000. A mesma imagem roda o worker com `node --import ./dist/telemetry-worker.js dist/worker.js` (sem porta).
 
 Nenhum segredo entra na imagem: `DATABASE_URL` é fornecida quando o container roda. O `.dockerignore` exclui `node_modules`, `dist`, `src/generated`, `test`, `.env` e Git. Orquestração em `../finbank-v2-infra`.
 

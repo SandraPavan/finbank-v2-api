@@ -18,6 +18,7 @@
     "build": "prisma generate && tsc -p tsconfig.build.json",
     "admin": "node dist/admin.js",
     "start": "node --env-file-if-exists=.env --import ./dist/telemetry.js dist/main.js",
+    "start:worker": "node --env-file-if-exists=.env --import ./dist/telemetry-worker.js dist/worker.js",
     "test": "vitest run --project unit",
     "test:integration": "prisma generate && vitest run --project integration",
     "test:contract": "prisma generate && env PACT_DO_NOT_TRACK=true SCARF_ANALYTICS=false vitest run --project contract",

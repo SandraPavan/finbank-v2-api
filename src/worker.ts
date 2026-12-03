@@ -1,0 +1,48 @@
+// Worker de PIX Automático (DEV-056): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
+// de uso da API. Partida: `node --import ./dist/telemetry-worker.js dist/worker.js`. Conecta pelo usuário de execução.
+// SIGTERM ou SIGINT: não começa trabalho novo, conclui o que já reivindicou e fecha a conexão.
+import { randomBytes } from 'node:crypto';
+import { InvalidConfigError } from './config/app-config.js';
+import { loadWorkerConfig } from './config/worker-config.js';
+import { JsonLog, WORKER_SERVICE } from './observability/json-log.js';
+import { DatabaseUnavailableError } from './persistence/database-errors.js';
+import { PrismaService } from './persistence/prisma.service.js';
+import { PrismaPixAutomaticProcessingStore } from './pix-automatic/adapters/prisma-pix-automatic-processing.store.js';
+import { PixAutomaticProcessingService, ProvisionalClaimExecutor } from './pix-automatic/application/pix-automatic-processing.service.js';
+import { heartbeatWriter } from './pix-automatic/worker/heartbeat.js';
+import { runWorker } from './pix-automatic/worker/run-worker.js';
+
+async function start(): Promise<void> {
+  const config = loadWorkerConfig(process.env);
+  const log = new JsonLog({ level: config.logLevel, environment: config.environment, service: WORKER_SERVICE });
+  const prisma = new PrismaService({ databaseUrl: config.databaseUrl });
+  await prisma.onModuleInit();
+  const stop = new AbortController();
+  const onSignal = (): void => stop.abort();
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  try {
+    const store = new PrismaPixAutomaticProcessingStore(prisma.client);
+    // Identidade opaca por processo: sem host, usuário ou caminho.
+    const workerId = `w-${randomBytes(8).toString('hex')}`;
+    const service = new PixAutomaticProcessingService(store, new ProvisionalClaimExecutor(store), {
+      workerId,
+      batch: config.claimBatch,
+      leaseSeconds: config.leaseSeconds,
+    });
+    await runWorker(service, { cycleMs: config.cycleSeconds * 1_000, wakePollMs: config.wakePollMs, log, heartbeat: heartbeatWriter() }, stop.signal);
+  } finally {
+    await prisma.onModuleDestroy();
+  }
+}
+
+try {
+  await start();
+} catch (error) {
+  if (error instanceof InvalidConfigError || error instanceof DatabaseUnavailableError) {
+    new JsonLog({ level: 'error', environment: 'UNKNOWN', service: WORKER_SERVICE }).write('error', 'app.start_failed', { errorType: error.name, message: error.message });
+    process.exitCode = 1;
+  } else {
+    throw error;
+  }
+}

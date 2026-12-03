@@ -1,0 +1,176 @@
+// Processamento do PIX Automático (DEV-056): ciclo do worker por workspace (gera e atualiza a elegibilidade como a
+// varredura, reivindica as ocorrências DUE e entrega cada reivindicação ao executor) e, para o facilitador vinculado,
+// estado, pausa e retomada da própria turma. Nada aqui movimenta saldo; a reivindicação não é compromisso financeiro.
+import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
+import { type Claim, pauseChange, type WorkspaceSkip } from '../domain/processing.js';
+import { PixAutomaticAuthorizationError } from './pix-automatic-authorization.service.js';
+import type { SyncCounts } from './pix-automatic-occurrence.service.js';
+
+/** Pedido de ciclo imediato registrado pela varredura do facilitador (D50). */
+export interface WakeRequest {
+  readonly workspaceId: string;
+  readonly correlationId: string;
+}
+
+export interface ClaimRequest {
+  readonly workerId: string;
+  readonly batch: number;
+  readonly leaseSeconds: number;
+}
+
+/** Porta do worker. Cada método é uma transação própria, com o workspace reconferido nela. */
+export interface PixAutomaticProcessingStore {
+  /** Workspaces ACTIVE, não pausados, com autorização ACTIVE ou ocorrência aberta. */
+  activeWorkspaces(): Promise<readonly string[]>;
+  /** Gera e atualiza a elegibilidade pela data vigente (mesma função da varredura) e registra o último ciclo. */
+  syncWorkspace(workspaceId: string, correlationId: string): Promise<SyncCounts | WorkspaceSkip>;
+  /** Reivindica até `batch` ocorrências DUE livres, com lease pelo tempo real do banco; nada se pausado ou arquivado. */
+  claim(workspaceId: string, request: ClaimRequest, correlationId: string): Promise<readonly Claim[] | WorkspaceSkip>;
+  /** Liberação pela reivindicação vigente (mesmo token); false se o token não é mais o vigente ou já foi liberada. */
+  release(claim: Claim): Promise<boolean>;
+  /** Renovação do lease pela reivindicação vigente e ainda dentro do lease; false caso contrário. */
+  renew(claim: Claim, leaseSeconds: number): Promise<boolean>;
+  /** Marca como consumidos e devolve até `limit` pedidos de ciclo imediato pendentes. */
+  consumeWakeRequests(limit: number): Promise<readonly WakeRequest[]>;
+}
+
+/** Quem conclui uma reivindicação. Nesta versão, o provisório só a libera (D48); a execução financeira vem depois. */
+export interface ClaimExecutor {
+  execute(claim: Claim): Promise<'RELEASED' | 'STALE'>;
+}
+
+/** Executor provisório (D48): libera a reivindicação sem mudar estado nem valor da ocorrência. */
+export class ProvisionalClaimExecutor implements ClaimExecutor {
+  constructor(private readonly store: Pick<PixAutomaticProcessingStore, 'release'>) {}
+
+  async execute(claim: Claim): Promise<'RELEASED' | 'STALE'> {
+    return (await this.store.release(claim)) ? 'RELEASED' : 'STALE';
+  }
+}
+
+export type WorkspaceCycleResult =
+  | { readonly workspaceId: string; readonly result: 'DONE'; readonly counts: SyncCounts; readonly claimed: number; readonly released: number; readonly stale: number }
+  | { readonly workspaceId: string; readonly result: WorkspaceSkip | 'FAILED' };
+
+export interface CycleReport {
+  readonly correlationId: string;
+  readonly workspaces: readonly WorkspaceCycleResult[];
+}
+
+export class PixAutomaticProcessingService {
+  constructor(
+    private readonly store: PixAutomaticProcessingStore,
+    private readonly executor: ClaimExecutor,
+    private readonly claimRequest: ClaimRequest,
+  ) {}
+
+  /**
+   * Um ciclo: os workspaces indicados (pedido da varredura) ou todos os elegíveis. A falha de um workspace não impede os
+   * demais. `shouldStop` interrompe antes do próximo workspace; as reivindicações já feitas são concluídas.
+   */
+  async runCycle(workspaceIds: readonly string[] | null, correlationId: string, shouldStop: () => boolean = () => false): Promise<CycleReport> {
+    const targets = workspaceIds ?? (await this.store.activeWorkspaces());
+    const results: WorkspaceCycleResult[] = [];
+    for (const workspaceId of [...new Set(targets)]) {
+      if (shouldStop()) {
+        break;
+      }
+      results.push(await this.runWorkspace(workspaceId, correlationId));
+    }
+    return Object.freeze({ correlationId, workspaces: Object.freeze(results) });
+  }
+
+  /** Pedidos pendentes da varredura agrupados por workspace, cada grupo com a correlação do pedido mais recente. */
+  async consumeWakeRequests(limit: number): Promise<readonly WakeRequest[]> {
+    const latest = new Map<string, string>();
+    for (const request of await this.store.consumeWakeRequests(limit)) {
+      latest.set(request.workspaceId, request.correlationId);
+    }
+    return [...latest].map(([workspaceId, correlationId]) => Object.freeze({ workspaceId, correlationId }));
+  }
+
+  private async runWorkspace(workspaceId: string, correlationId: string): Promise<WorkspaceCycleResult> {
+    try {
+      const counts = await this.store.syncWorkspace(workspaceId, correlationId);
+      if (typeof counts === 'string') {
+        return { workspaceId, result: counts };
+      }
+      const claims = await this.store.claim(workspaceId, this.claimRequest, correlationId);
+      if (typeof claims === 'string') {
+        return { workspaceId, result: claims };
+      }
+      let released = 0;
+      let stale = 0;
+      for (const claim of claims) {
+        if ((await this.executor.execute(claim)) === 'RELEASED') {
+          released += 1;
+        } else {
+          stale += 1;
+        }
+      }
+      return { workspaceId, result: 'DONE', counts, claimed: claims.length, released, stale };
+    } catch {
+      // Isolada por workspace: o próximo ciclo tenta de novo; reivindicações sem liberação vencem pelo lease.
+      return { workspaceId, result: 'FAILED' };
+    }
+  }
+}
+
+/** Estado do processamento da turma para o facilitador, sem dados pessoais. */
+export interface ProcessingState {
+  readonly paused: boolean;
+  readonly changedAt: Date | null;
+  readonly lastCycleAt: Date | null;
+  readonly activeClaims: number;
+}
+
+export type StateResult = { readonly kind: 'OK'; readonly state: ProcessingState } | { readonly kind: 'DENIED' };
+export type PauseResult =
+  | { readonly kind: 'RECORDED'; readonly state: ProcessingState; readonly replayed: boolean }
+  | { readonly kind: 'DENIED' | 'ARCHIVED' };
+
+/** Porta do facilitador: vínculo reconferido na transação; a regra decide sobre o estado lido sob a trava da pausa. */
+export interface PixAutomaticSchedulerStore {
+  state(access: WorkspaceAccess): Promise<StateResult>;
+  setPaused(access: WorkspaceAccess, rule: (current: boolean) => 'REPLAY' | 'APPLY', paused: boolean, correlationId: string): Promise<PauseResult>;
+}
+
+export interface ProcessingStateView {
+  readonly paused: boolean;
+  readonly changedAt: string | null;
+  readonly lastCycleAt: string | null;
+  readonly activeClaims: number;
+}
+
+function stateView(state: ProcessingState): ProcessingStateView {
+  return Object.freeze({
+    paused: state.paused,
+    changedAt: state.changedAt === null ? null : state.changedAt.toISOString(),
+    lastCycleAt: state.lastCycleAt === null ? null : state.lastCycleAt.toISOString(),
+    activeClaims: state.activeClaims,
+  });
+}
+
+export class PixAutomaticSchedulerService {
+  constructor(private readonly store: PixAutomaticSchedulerStore) {}
+
+  async state(access: WorkspaceAccess): Promise<ProcessingStateView> {
+    const result = await this.store.state(access);
+    if (result.kind === 'DENIED') {
+      throw new PixAutomaticAuthorizationError('ACCESS_LOST');
+    }
+    return stateView(result.state);
+  }
+
+  async setPaused(access: WorkspaceAccess, paused: boolean, correlationId: string): Promise<{ state: ProcessingStateView; replayed: boolean }> {
+    const result = await this.store.setPaused(access, (current) => pauseChange(current, paused), paused, correlationId);
+    switch (result.kind) {
+      case 'RECORDED':
+        return { state: stateView(result.state), replayed: result.replayed };
+      case 'DENIED':
+        throw new PixAutomaticAuthorizationError('ACCESS_LOST');
+      case 'ARCHIVED':
+        throw new PixAutomaticAuthorizationError('WORKSPACE_ARCHIVED');
+    }
+  }
+}

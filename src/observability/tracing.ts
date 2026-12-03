@@ -4,7 +4,7 @@ import { type Attributes, type Span, SpanStatusCode, trace } from '@opentelemetr
 
 const tracer = trace.getTracer('finbank-v2-api');
 
-export const SPAN_NAMES = ['access.authorize', 'auth.login', 'payment.execute', 'pix.confirm', 'reconciliation.run', 'integrity.release', 'brcode.generate', 'brcode.interpret', 'pix.automatic.request', 'pix.automatic.decide', 'pix.automatic.occurrence.adjust', 'pix.automatic.rescan'] as const;
+export const SPAN_NAMES = ['access.authorize', 'auth.login', 'payment.execute', 'pix.confirm', 'reconciliation.run', 'integrity.release', 'brcode.generate', 'brcode.interpret', 'pix.automatic.request', 'pix.automatic.decide', 'pix.automatic.occurrence.adjust', 'pix.automatic.rescan', 'pix.automatic.cycle', 'pix.automatic.claim', 'pix.automatic.scheduler.pause'] as const;
 export type SpanName = (typeof SPAN_NAMES)[number];
 
 /** Resultado de domínio como atributos `finbank.*`; nunca valores, textos livres ou dados pessoais. */
@@ -16,6 +16,8 @@ export interface SpanOutcome {
   readonly workspaceId?: string;
   readonly modality?: string;
   readonly count?: number;
+  /** Correlação do pedido que originou o trabalho (varredura ou ciclo do worker), para ligar traces separados. */
+  readonly correlationId?: string;
 }
 
 function attributesOf(outcome: SpanOutcome): Attributes {
@@ -27,6 +29,7 @@ function attributesOf(outcome: SpanOutcome): Attributes {
     ['finbank.workspace_id', outcome.workspaceId],
     ['finbank.modality', outcome.modality],
     ['finbank.count', outcome.count],
+    ['finbank.correlation_id', outcome.correlationId],
   ];
   return Object.fromEntries(entries.filter((entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== null));
 }

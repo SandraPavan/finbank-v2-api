@@ -167,7 +167,7 @@ export function loadTraceConfig(env: Readonly<Record<string, string | undefined>
   return { exporter, endpoint: url.toString(), sampleRatio };
 }
 
-function parseLogLevel(raw: string | undefined): LogLevel {
+export function parseLogLevel(raw: string | undefined): LogLevel {
   const level = raw ?? 'info';
   if (!isLogLevel(level)) {
     throw new InvalidConfigError('LOG_LEVEL', "deve ser 'debug', 'info', 'warn', 'error' ou 'silent'");
@@ -175,7 +175,7 @@ function parseLogLevel(raw: string | undefined): LogLevel {
   return level;
 }
 
-function parseEnvironmentKind(raw: string | undefined): 'ISOLATED' | 'SHARED' {
+export function parseEnvironmentKind(raw: string | undefined): 'ISOLATED' | 'SHARED' {
   if (raw === undefined) {
     return 'SHARED';
   }
@@ -223,7 +223,7 @@ export function parsePort(raw: string | undefined): number {
 }
 
 // O valor nunca é incluído na mensagem: pode conter credenciais.
-function parseDatabaseUrl(raw: string | undefined): string {
+export function parseDatabaseUrl(raw: string | undefined): string {
   if (raw === undefined || raw.trim() === '') {
     throw new InvalidConfigError('DATABASE_URL', 'é obrigatória');
   }

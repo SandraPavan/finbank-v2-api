@@ -5,8 +5,6 @@ import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js'
 import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { lockClockShared } from '../../persistence/clock-locks.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
-import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
-import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import type { BusinessDate } from '../../simulation-clock/domain/business-date.js';
 import type {
   AdjustResult,
@@ -25,7 +23,8 @@ import {
   type OccurrenceStatus,
   type PlannedOccurrence,
 } from '../domain/occurrence.js';
-import { businessDate, customerIn, todayIn } from './transaction-checks.js';
+import { requestCycleWithin } from './cycle-requests.js';
+import { businessDate, customerIn, facilitatorIn, todayIn } from './transaction-checks.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -276,20 +275,9 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
   private rescanIn(access: WorkspaceAccess, correlationId: string): Promise<RescanResult> {
     return this.guard(() =>
       this.client.$transaction(async (tx): Promise<RescanResult> => {
-        await lockFacilitatorUse(tx, access.identityId);
-        const allowed = await tx.$queryRaw<unknown[]>`
-          SELECT 1 AS "ok" FROM "user_identity" f
-            JOIN "workspace_membership" m ON m."identity_id" = f."id" AND m."status" = 'ACTIVE'
-           WHERE f."id" = ${access.identityId}::uuid AND f."status" = 'ACTIVE' AND f."profile" = 'FACILITATOR'
-             AND m."workspace_id" = ${access.workspaceId}::uuid`;
-        if (allowed.length !== 1) {
-          return { kind: 'DENIED' };
-        }
-        await lockWorkspaceUse(tx, access.workspaceId);
-        const [workspace] = await tx.$queryRaw<{ status: string }[]>`
-          SELECT "status"::text AS "status" FROM "workspace" WHERE "id" = ${access.workspaceId}::uuid`;
-        if (workspace?.status !== 'ACTIVE') {
-          return { kind: 'ARCHIVED' };
+        const allowed = await facilitatorIn(tx, access);
+        if (allowed !== 'OK') {
+          return { kind: allowed };
         }
         await lockClockShared(tx, access.workspaceId);
         const counts = await syncOccurrencesWithin(tx, access.workspaceId, await todayIn(tx, access.workspaceId), correlationId);
@@ -302,6 +290,8 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
           changed: counts.generated + counts.due + counts.scheduled > 0,
           correlationId,
         });
+        // D50: o worker processa a turma no próximo ciclo imediato, com a mesma correlação.
+        await requestCycleWithin(tx, access.workspaceId, correlationId);
         return { kind: 'DONE', counts };
       }, TRANSACTION),
     );
