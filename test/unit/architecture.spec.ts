@@ -212,13 +212,14 @@ describe('arquitetura da autorização', () => {
     }
   });
 
-  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves, dos pagamentos PIX e da reconciliação', () => {
+  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves, dos pagamentos PIX, do BR Code e da reconciliação', () => {
     const users = files.filter((f) => !f.path.startsWith('access/') && imports(f.text).some((s) => /\/access\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'administration/http/facilitator-customers.controller.ts',
       'app.module.ts',
       'bank-account/http/bank-account.controller.ts',
       'bank-account/http/customer-account.controller.ts',
+      'br-code/http/br-code.controller.ts',
       'education/http/educational-config.controller.ts',
       'enrollment/http/enrollment.controller.ts',
       'onboarding/http/onboarding-administration.controller.ts',
@@ -505,7 +506,7 @@ describe('arquitetura das chaves PIX', () => {
 
   it('só a raiz compõe o módulo; o contrato HTTP lê apenas as constantes do domínio', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-key/') && imports(f.text).some((s) => /\/pix-key\//.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts', 'pix-payment/application/pix-payment.service.ts', 'pix-payment/domain/pix-payment.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'br-code/adapters/prisma-br-code.store.ts', 'br-code/application/br-code.service.ts', 'br-code/domain/br-code.ts', 'http/openapi.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts', 'pix-payment/application/pix-payment.service.ts', 'pix-payment/domain/pix-payment.ts']);
     // Fora da raiz, só o domínio das chaves (tipos e normalização).
     for (const user of users.filter((f) => f.path !== 'app.module.ts')) {
       expect(imports(user.text).filter((s) => s.includes('pix-key')), user.path).toEqual([user.path.startsWith('http/') ? '../pix-key/domain/pix-key.js' : '../../pix-key/domain/pix-key.js']);
@@ -521,7 +522,8 @@ describe('arquitetura do pagamento PIX', () => {
     expect(inner.length).toBeGreaterThan(1);
     for (const file of inner) {
       for (const spec of imports(file.text)) {
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$|^node:crypto$/);
+        // Desde a DEV-049, a aplicação interpreta o BR Code pelo codec puro (só o domínio do BR Code).
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$|^\.\.\/\.\.\/br-code\/domain\/br-code\.js$|^node:crypto$/);
       }
     }
   });
@@ -537,9 +539,48 @@ describe('arquitetura do pagamento PIX', () => {
     expect(adapter?.text).toMatch(/import \{ transferWithin \} from '\.\.\/\.\.\/payment-execution\/adapters\/prisma-payment-execution\.store\.js'/);
   });
 
-  it('só a raiz compõe o módulo; o contrato HTTP lê apenas as constantes do domínio', () => {
+  it('só a raiz compõe o módulo; o contrato HTTP lê apenas as constantes do domínio; o BR Code reusa a resolução da prévia', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-payment/') && imports(f.text).some((s) => /\/pix-payment\//.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'br-code/application/br-code.service.ts', 'br-code/br-code.module.ts', 'br-code/domain/br-code.ts', 'http/openapi.ts']);
+    const brCode = (path: string) => imports(files.find((f) => f.path === path)?.text ?? '').filter((s) => s.includes('pix-payment')).sort();
+    expect(brCode('br-code/domain/br-code.ts')).toEqual(['../../pix-payment/domain/pix-payment.js']);
+    expect(brCode('br-code/application/br-code.service.ts')).toEqual(['../../pix-payment/application/pix-payment.service.js', '../../pix-payment/domain/pix-payment.js']);
+    expect(brCode('br-code/br-code.module.ts')).toEqual(['../pix-payment/adapters/prisma-pix-payment.store.js']);
+    expect(files.find((f) => f.path === 'br-code/application/br-code.service.ts')?.text).toMatch(/import type \{ PreviewResult, RecipientData \} from '\.\.\/\.\.\/pix-payment\/application\/pix-payment\.service\.js'/);
+  });
+});
+
+describe('arquitetura do BR Code', () => {
+  const module = files.filter((f) => f.path.startsWith('br-code/'));
+
+  it('domínio puro: só as chaves e o formato de valor; aplicação só portas, tipos de acesso e da prévia', () => {
+    expect(module.length).toBe(5);
+    for (const file of module.filter((f) => f.path.startsWith('br-code/domain/'))) {
+      for (const spec of imports(file.text)) {
+        expect(spec, file.path).toMatch(/^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$/);
+      }
+    }
+    for (const file of module.filter((f) => f.path.startsWith('br-code/application/'))) {
+      for (const spec of imports(file.text)) {
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/(domain\/pix-payment|application\/pix-payment\.service)\.js$/);
+      }
+    }
+  });
+
+  it('somente leitura e sem rede: nenhuma escrita em tabela, saldo ou ledger, nenhuma chamada externa nem log', () => {
+    for (const file of module) {
+      expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
+      expect(file.text, file.path).not.toMatch(/\b(INSERT|UPDATE|DELETE|TRUNCATE)\b|\$executeRaw|\.(create|update|upsert|delete)(Many)?\(|\$transaction/);
+      expect(file.text, file.path).not.toMatch(/console\.|Logger|fetch\(|node:(http|https|net|dns|tls)|new URL\(|payment-execution/);
+    }
+  });
+
+  it('só a raiz compõe o módulo; o pagamento PIX usa apenas o codec do domínio (DEV-049)', () => {
+    const users = files.filter((f) => !f.path.startsWith('br-code/') && imports(f.text).some((s) => /\/br-code\//.test(s)));
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'pix-payment/application/pix-payment.service.ts', 'pix-payment/http/pix-payment.controller.ts']);
+    for (const user of users.filter((f) => f.path.startsWith('pix-payment/'))) {
+      expect(imports(user.text).filter((s) => s.includes('br-code')), user.path).toEqual(['../../br-code/domain/br-code.js']);
+    }
   });
 });
 
@@ -564,7 +605,7 @@ describe('arquitetura dos logs (DEV-046)', () => {
   it('spans (DEV-047): domínio e aplicação nunca usam a telemetria; só adaptadores, rotas, a guarda e o preload', () => {
     const users = files.filter((f) => imports(f.text).some((s) => /\/observability\/tracing\.js$|^@opentelemetry\//.test(s)) && !f.path.startsWith('observability/')).map((f) => f.path).sort();
     expect(users).toEqual([
-      'access/http/access.guard.ts', 'authentication/http/authentication.controller.ts', 'http/access-log.ts',
+      'access/http/access.guard.ts', 'authentication/http/authentication.controller.ts', 'br-code/http/br-code.controller.ts', 'http/access-log.ts',
       'payment-execution/adapters/prisma-payment-execution.store.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts',
       'reconciliation/adapters/prisma-integrity.store.ts', 'telemetry.ts',
     ]);

@@ -6,7 +6,7 @@ import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-acc
 import { PrismaPixKeyStore } from '../../../src/pix-key/adapters/prisma-pix-key.store.js';
 import { PrismaPixPaymentStore } from '../../../src/pix-payment/adapters/prisma-pix-payment.store.js';
 import type { ConfirmResult } from '../../../src/pix-payment/application/pix-payment.service.js';
-import { paymentFingerprint, paymentOperationKey } from '../../../src/pix-payment/domain/pix-payment.js';
+import { type PaymentModality, paymentFingerprint, paymentOperationKey } from '../../../src/pix-payment/domain/pix-payment.js';
 import { PrismaReconciliationReader } from '../../../src/reconciliation/adapters/prisma-reconciliation.reader.js';
 import { ReconciliationService } from '../../../src/reconciliation/application/reconciliation.service.js';
 import { withAuditFailure } from '../administration/support.js';
@@ -22,10 +22,10 @@ describe('PIX por chave no PostgreSQL real', () => {
   let kit: ReturnType<typeof paymentKit>;
 
   const accessOf = (p: Person): WorkspaceAccess => ({ identityId: p.id, workspaceId: p.workspaceId ?? '', role: 'CUSTOMER' });
-  const confirm = (s: Scenario, options: { from?: Party; amountCents?: bigint; keyRef?: string; key?: string; idem?: string; keyType?: 'CPF' | 'RANDOM' | 'EMAIL' } = {}): Promise<ConfirmResult> => {
+  const confirm = (s: Scenario, options: { from?: Party; amountCents?: bigint; keyRef?: string; key?: string; idem?: string; keyType?: 'CPF' | 'RANDOM' | 'EMAIL'; modality?: PaymentModality } = {}): Promise<ConfirmResult> => {
     const from = options.from ?? s.payer;
     const idempotencyKey = options.idem ?? `pix-${randomUUID()}`;
-    const request = { keyType: options.keyType ?? 'CPF', key: options.key ?? s.key.value, amountCents: options.amountCents ?? 1_000n, keyRef: options.keyRef ?? s.key.id } as const;
+    const request = { keyType: options.keyType ?? 'CPF', key: options.key ?? s.key.value, amountCents: options.amountCents ?? 1_000n, keyRef: options.keyRef ?? s.key.id, modality: options.modality ?? 'PIX_KEY' } as const;
     return store.confirm(accessOf(from.person), { request, idempotencyKey, fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(from.person.id, idempotencyKey) }, 'corr-pix-0001');
   };
   const recorded = (r: ConfirmResult) => {
@@ -54,6 +54,15 @@ describe('PIX por chave no PostgreSQL real', () => {
     expect(op).toMatchObject({ type: 'TRANSFER', modality: 'PIX_KEY', debitAccountId: s.payer.accountId, creditAccountId: s.payee.accountId, amountCents: 1_507n });
     expect([await kit.balance(s.payer.accountId), await kit.balance(s.payee.accountId)]).toEqual([3_493n, 1_507n]);
     expect(await h.db.client.auditRecord.findMany({ where: { resourceId: result.payment.id } })).toMatchObject([{ operation: 'PIX_PAYMENT_CONFIRM', resourceType: 'PIX_PAYMENT', result: 'CHANGED' }]);
+    expect(await new ReconciliationService(new PrismaReconciliationReader(h.app.client)).reconcile(s.workspaceId)).toMatchObject({ consistent: true });
+  });
+
+  it.each(['PIX_COPY_PASTE', 'PIX_QR_STATIC'] as const)('concluído por BR Code (%s): operação e intenção na modalidade de origem; reconciliação consistente', async (modality) => {
+    const s = await kit.scenario({ payerBalance: 5_000n, password: null });
+    const result = recorded(await confirm(s, { amountCents: 2_000n, modality }));
+    expect(result.payment).toMatchObject({ status: 'COMPLETED', modality });
+    const row = await h.db.client.pixPayment.findUniqueOrThrow({ where: { id: result.payment.id }, select: { modality: true, operation: { select: { modality: true, type: true, amountCents: true } } } });
+    expect(row).toEqual({ modality, operation: { modality, type: 'TRANSFER', amountCents: 2_000n } });
     expect(await new ReconciliationService(new PrismaReconciliationReader(h.app.client)).reconcile(s.workspaceId)).toMatchObject({ consistent: true });
   });
 
@@ -131,17 +140,23 @@ describe('PIX por chave no PostgreSQL real', () => {
       const other = await kit.scenario({ password: null });
       const otherDone = recorded(await confirm(other));
       const otherOp = (await h.db.client.pixPayment.findUniqueOrThrow({ where: { id: otherDone.payment.id } })).operationId;
-      const forged = (operationId: string | null, status: 'COMPLETED' | 'REJECTED', rejectionReason: 'INSUFFICIENT_FUNDS' | null) =>
+      const forged = (operationId: string | null, status: 'COMPLETED' | 'REJECTED', rejectionReason: 'INSUFFICIENT_FUNDS' | null, modality: PaymentModality = 'PIX_KEY') =>
         h.db.client.pixPayment.create({
           data: {
             workspaceId: s.workspaceId, payerIdentityId: s.payer.person.id, payerAccountId: s.payer.accountId, idempotencyKey: `forjada-${randomUUID()}`,
-            requestFingerprint: 'b'.repeat(64), keyType: 'CPF', amountCents: 1_000n, reviewedKeyId: s.key.id, recipientKeyId: s.key.id, status, rejectionReason, operationId,
+            requestFingerprint: 'b'.repeat(64), keyType: 'CPF', amountCents: 1_000n, reviewedKeyId: s.key.id, recipientKeyId: s.key.id, status, rejectionReason, operationId, modality,
           },
         });
       // Operação de outra turma: o trigger recusa antes da chave estrangeira.
       expect(await sqlState(forged(otherOp, 'COMPLETED', null))).toBe('23514');
       expect(await sqlState(forged(null, 'COMPLETED', null))).toBe('23514');
       expect(await sqlState(forged(null, 'REJECTED', null))).toBe('23514');
+      // Modalidade (DEV-049): com a mesma operação, a modalidade certa passa pelo trigger e para no índice único;
+      // a errada é recusada pelo trigger.
+      const doneOp = (await h.db.client.pixPayment.findUniqueOrThrow({ where: { id: done.payment.id } })).operationId ?? '';
+      expect(await sqlState(forged(doneOp, 'COMPLETED', null, 'PIX_KEY'))).toBe('23505');
+      expect(await sqlState(forged(doneOp, 'COMPLETED', null, 'PIX_QR_STATIC'))).toBe('23514');
+      expect(await sqlState(forged(doneOp, 'COMPLETED', null, 'PIX_COPY_PASTE'))).toBe('23514');
       expect(await sqlState(h.db.client.pixPayment.update({ where: { id: done.payment.id }, data: { amountCents: 1n } }))).toBe('23001');
       expect(await sqlState(h.db.client.pixPayment.delete({ where: { id: done.payment.id } }))).toBe('23001');
       expect(await sqlState(h.app.client.$executeRawUnsafe('UPDATE "pix_payment" SET "status" = "status"'))).toBe('42501');

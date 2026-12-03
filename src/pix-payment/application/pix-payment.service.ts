@@ -1,4 +1,5 @@
 // PIX por chave pelo próprio cliente: prévia sem efeito, confirmação pelo PaymentExecution e consulta do resultado.
+import { decodeStaticBrCode } from '../../br-code/domain/br-code.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import type { PixKeyType } from '../../pix-key/domain/pix-key.js';
 import {
@@ -8,10 +9,11 @@ import {
   type HistoryPosition,
   parseHistoryQuery,
   formatAmount,
+  type PaymentModality,
   type PaymentRequest,
   paymentFingerprint,
   paymentOperationKey,
-  parseConfirmationRequest,
+  parsePaymentConfirmation,
   parsePaymentIdempotencyKey,
   parsePreviewRequest,
   type PixPaymentStatus,
@@ -44,6 +46,7 @@ export interface StoredPayment {
   readonly status: PixPaymentStatus;
   readonly rejectionReason: RejectionReason | null;
   readonly keyType: PixKeyType;
+  readonly modality: PaymentModality;
   readonly amountCents: bigint;
   readonly createdAt: Date;
   readonly recipient: RecipientData | null;
@@ -56,7 +59,8 @@ export type ConfirmResult =
 /** Porta de persistência. O workspace e o pagador são sempre os do acesso confirmado. */
 export interface PixPaymentStore {
   /** Somente leitura: resolve a chave ativa do workspace e o destinatário, sem gravar nada. */
-  preview(workspaceId: string, payerId: string, request: PaymentRequest): Promise<PreviewResult>;
+  /** Só o tipo e o valor canônico da chave contam; o BR Code (DEV-048) usa a mesma resolução, sem valor. */
+  preview(workspaceId: string, payerId: string, request: Pick<PaymentRequest, 'keyType' | 'key'>): Promise<PreviewResult>;
   /**
    * Numa transação: pagador e workspace reconferidos; trava por pagador; repetição devolvida antes das regras;
    * chave travada (ponto de decisão diante de uma exclusão); transferência pelo PaymentExecution até um ponto de
@@ -80,7 +84,7 @@ export interface PaymentView {
   readonly paymentId: string;
   readonly status: PixPaymentStatus;
   readonly rejectionReason: RejectionReason | null;
-  readonly modality: 'PIX_KEY';
+  readonly modality: PaymentModality;
   readonly keyType: PixKeyType;
   readonly amount: string;
   readonly currency: 'BRL';
@@ -104,13 +108,29 @@ function view(payment: StoredPayment): PaymentView {
     paymentId: payment.id,
     status: payment.status,
     rejectionReason: payment.rejectionReason,
-    modality: 'PIX_KEY',
+    modality: payment.modality,
     keyType: payment.keyType,
     amount: formatAmount(payment.amountCents),
     currency: 'BRL',
     recipient: payment.recipient === null ? null : presentRecipient(payment.recipient),
     createdAt: payment.createdAt.toISOString(),
   });
+}
+
+/**
+ * Pedido de confirmação na forma da transação do PIX por chave. Um BR Code é interpretado de novo (o codec é puro e a
+ * resolução acontece na transação, L10); formato de chave sem tipo no FinBank é o mesmo 404 da interpretação.
+ */
+function confirmationOf(confirmation: ReturnType<typeof parsePaymentConfirmation>): ConfirmationRequest {
+  if (confirmation.form === 'KEY') {
+    return confirmation.request;
+  }
+  const { modality, payload, amountCents, keyRef } = confirmation.request;
+  const decoded = decodeStaticBrCode(payload);
+  if (decoded.keyType === null) {
+    throw new PixPaymentError('KEY_NOT_FOUND');
+  }
+  return { keyType: decoded.keyType, key: decoded.key, amountCents, keyRef, modality };
 }
 
 export class PixPaymentService {
@@ -135,7 +155,7 @@ export class PixPaymentService {
 
   async confirm(access: WorkspaceAccess, rawKey: unknown, body: unknown, correlationId: string): Promise<{ payment: PaymentView; replayed: boolean }> {
     const idempotencyKey = parsePaymentIdempotencyKey(rawKey);
-    const request = parseConfirmationRequest(body);
+    const request = confirmationOf(parsePaymentConfirmation(body));
     const result = await this.store.confirm(
       access,
       { request, idempotencyKey, fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(access.identityId, idempotencyKey) },

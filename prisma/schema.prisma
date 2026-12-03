@@ -616,6 +616,7 @@ model PixPayment {
   status             PixPaymentStatus
   rejectionReason    PixPaymentRejection? @map("rejection_reason")
   operationId        String?              @unique @map("operation_id") @db.Uuid
+  modality           PaymentModality
   createdAt          DateTime             @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
   payer              CustomerAccount      @relation(fields: [payerIdentityId, workspaceId, payerAccountId], references: [identityId, workspaceId, accountId], onDelete: Restrict, onUpdate: Restrict, map: "pix_payment_payer_fkey")
   recipientKey       PixKey?              @relation(fields: [workspaceId, recipientKeyId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "pix_payment_recipient_key_fkey")

@@ -183,6 +183,7 @@ describe('papel de execução no PostgreSQL', () => {
       'pix_payment.amount_cents:INSERT',
       'pix_payment.idempotency_key:INSERT',
       'pix_payment.key_type:INSERT',
+      'pix_payment.modality:INSERT',
       'pix_payment.operation_id:INSERT',
       'pix_payment.payer_account_id:INSERT',
       'pix_payment.payer_identity_id:INSERT',

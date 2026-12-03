@@ -1,5 +1,6 @@
 import { type ArgumentsHost, Body, Catch, Controller, type ExceptionFilter, Get, HttpCode, Param, Post, Query, Req, Res, UseFilters } from '@nestjs/common';
 import { IdentityProblemFilter } from '../../access/http/access-problems.js';
+import { BrCodeError } from '../../br-code/domain/br-code.js';
 import { CurrentWorkspace } from '../../access/http/operation-context.js';
 import { noteOutcome } from '../../http/access-log.js';
 import { CustomerAccess } from '../../http/access-policy.js';
@@ -19,14 +20,21 @@ const CODES: Record<PixPaymentErrorCode, ProblemCode> = {
   IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT',
 };
 
-/** Erros do pagamento sem detalhe: nunca a chave, o valor ou a chave de idempotência recebidos. */
-@Catch(PixPaymentError, InvalidPixPaymentRequestError)
+function problemOf(error: PixPaymentError | InvalidPixPaymentRequestError | BrCodeError): ProblemError {
+  if (error instanceof InvalidPixPaymentRequestError) {
+    return new ProblemError('VALIDATION_ERROR', error.fields.length > 0 ? { fields: error.fields } : {});
+  }
+  if (error instanceof BrCodeError) {
+    return new ProblemError(error.code === 'INVALID' ? 'BRCODE_INVALID' : 'BRCODE_UNSUPPORTED');
+  }
+  return new ProblemError(CODES[error.code]);
+}
+
+/** Erros do pagamento sem detalhe: nunca a chave, o payload, o valor ou a chave de idempotência recebidos. */
+@Catch(PixPaymentError, InvalidPixPaymentRequestError, BrCodeError)
 export class PixPaymentProblemFilter implements ExceptionFilter {
-  catch(error: PixPaymentError | InvalidPixPaymentRequestError, host: ArgumentsHost): void {
-    const problem =
-      error instanceof InvalidPixPaymentRequestError
-        ? new ProblemError('VALIDATION_ERROR', error.fields.length > 0 ? { fields: error.fields } : {})
-        : new ProblemError(CODES[error.code]);
+  catch(error: PixPaymentError | InvalidPixPaymentRequestError | BrCodeError, host: ArgumentsHost): void {
+    const problem = problemOf(error);
     const http = host.switchToHttp();
     sendProblem(http.getRequest<HttpRequest>(), http.getResponse<HttpResponse>(), problem);
   }
@@ -51,7 +59,10 @@ export class PixPaymentController {
     return this.payments.preview(access, body);
   }
 
-  /** Confirmação: 201 com a intenção gravada (concluída ou recusada), 200 na repetição da mesma chave e conteúdo. */
+  /**
+   * Confirmação por chave ou por BR Code (o payload é interpretado de novo e a chave resolvida de novo): 201 com a
+   * intenção gravada (concluída ou recusada), 200 na repetição da mesma chave e conteúdo.
+   */
   @Post()
   async confirm(
     @CurrentWorkspace() access: WorkspaceAccess,

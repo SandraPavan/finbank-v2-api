@@ -10,7 +10,7 @@ import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import { PIX_KEY_TYPES } from '../../pix-key/domain/pix-key.js';
 import type { ConfirmInput, ConfirmResult, PixPaymentStore, PreviewResult, RecipientData, StoredPayment } from '../application/pix-payment.service.js';
 import { periodCondition } from '../../persistence/calendar-period-sql.js';
-import { type CalendarPeriod, type HistoryPosition, type PaymentRequest, PIX_PAYMENT_STATUSES, type PixPaymentStatus, REJECTION_REASONS, type RejectionReason } from '../domain/pix-payment.js';
+import { type CalendarPeriod, type HistoryPosition, PAYMENT_MODALITIES, type PaymentRequest, PIX_PAYMENT_STATUSES, type PixPaymentStatus, REJECTION_REASONS, type RejectionReason } from '../domain/pix-payment.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -21,6 +21,7 @@ interface PaymentRow {
   status: string;
   rejectionReason: string | null;
   keyType: string;
+  modality: string;
   amountCents: bigint;
   createdAt: Date;
   name: string | null;
@@ -32,7 +33,7 @@ interface PaymentRow {
 function paymentQuery(workspaceId: string, payerId: string, condition: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`
     SELECT p."id"::text AS "id", p."status"::text AS "status", p."rejection_reason"::text AS "rejectionReason", p."key_type"::text AS "keyType",
-           p."amount_cents" AS "amountCents", p."created_at" AS "createdAt", r."name", r."cpf", i."email"
+           p."modality"::text AS "modality", p."amount_cents" AS "amountCents", p."created_at" AS "createdAt", r."name", r."cpf", i."email"
       FROM "pix_payment" p
       LEFT JOIN "pix_key" k ON k."id" = p."recipient_key_id" AND k."workspace_id" = p."workspace_id"
       LEFT JOIN "user_identity" i ON i."id" = k."identity_id"
@@ -43,12 +44,13 @@ function paymentQuery(workspaceId: string, payerId: string, condition: Prisma.Sq
 function toPayment(row: PaymentRow): StoredPayment {
   const status = PIX_PAYMENT_STATUSES.find((known) => known === row.status);
   const keyType = PIX_KEY_TYPES.find((known) => known === row.keyType);
+  const modality = PAYMENT_MODALITIES.find((known) => known === row.modality);
   const reason = row.rejectionReason === null ? null : REJECTION_REASONS.find((known) => known === row.rejectionReason);
-  if (status === undefined || keyType === undefined || reason === undefined) {
+  if (status === undefined || keyType === undefined || modality === undefined || reason === undefined) {
     throw new IdentityError('ACCESS_CHECK_FAILED');
   }
   const recipient: RecipientData | null = row.email === null ? null : { name: row.name, cpf: row.cpf, email: row.email };
-  return { id: row.id, status, rejectionReason: reason, keyType, amountCents: row.amountCents, createdAt: row.createdAt, recipient };
+  return { id: row.id, status, rejectionReason: reason, keyType, modality, amountCents: row.amountCents, createdAt: row.createdAt, recipient };
 }
 
 /** Cliente ativo do workspace e workspace ativo, reconferidos na transação. */
@@ -86,7 +88,7 @@ function rejectionOf(error: unknown): RejectionReason | null {
 export class PrismaPixPaymentStore implements PixPaymentStore {
   constructor(private readonly client: PrismaClient) {}
 
-  preview(workspaceId: string, payerId: string, request: PaymentRequest): Promise<PreviewResult> {
+  preview(workspaceId: string, payerId: string, request: Pick<PaymentRequest, 'keyType' | 'key'>): Promise<PreviewResult> {
     return this.guard(async () => {
       const [payer] = await this.client.$queryRaw<{ status: string }[]>`
         SELECT a."status"::text AS "status" FROM "customer_account" c
@@ -121,7 +123,7 @@ export class PrismaPixPaymentStore implements PixPaymentStore {
     return inSpan('pix.confirm', async () => {
       const result = await this.confirmIn(access, input, correlationId);
       markOutcome(result.kind === 'RECORDED'
-        ? { result: result.replayed ? 'REPLAYED' : result.payment.status, code: result.payment.rejectionReason, operationId: result.payment.id, modality: 'PIX_KEY' }
+        ? { result: result.replayed ? 'REPLAYED' : result.payment.status, code: result.payment.rejectionReason, operationId: result.payment.id, modality: result.payment.modality }
         : { result: result.kind });
       return result;
     });
@@ -178,7 +180,7 @@ export class PrismaPixPaymentStore implements PixPaymentStore {
               debitAccountId: payer.accountId,
               creditAccountId: key.accountId,
               amountCents: request.amountCents,
-              modality: 'PIX_KEY',
+              modality: request.modality,
             });
             operationId = executed.operationId;
           } catch (error) {
@@ -196,10 +198,11 @@ export class PrismaPixPaymentStore implements PixPaymentStore {
         const recipientKeyId = reason === 'RECIPIENT_CHANGED' ? null : (key?.id ?? null);
         const [created] = await tx.$queryRaw<{ id: string }[]>`
           INSERT INTO "pix_payment" ("workspace_id", "payer_identity_id", "payer_account_id", "idempotency_key", "request_fingerprint", "key_type",
-                                     "amount_cents", "reviewed_key_id", "recipient_key_id", "status", "rejection_reason", "operation_id")
+                                     "amount_cents", "reviewed_key_id", "recipient_key_id", "status", "rejection_reason", "operation_id", "modality")
           VALUES (${access.workspaceId}::uuid, ${access.identityId}::uuid, ${payer.accountId}::uuid, ${input.idempotencyKey}, ${input.fingerprint},
                   ${request.keyType}::"pix_key_type", ${request.amountCents}, ${request.keyRef}::uuid, ${recipientKeyId}::uuid,
-                  ${reason === null ? 'COMPLETED' : 'REJECTED'}::"pix_payment_status", ${reason}::"pix_payment_rejection", ${operationId}::uuid)
+                  ${reason === null ? 'COMPLETED' : 'REJECTED'}::"pix_payment_status", ${reason}::"pix_payment_rejection", ${operationId}::uuid,
+                  ${request.modality}::"payment_modality")
           RETURNING "id"::text AS "id"`;
         if (created === undefined) {
           throw new IdentityError('ACCESS_CHECK_FAILED');

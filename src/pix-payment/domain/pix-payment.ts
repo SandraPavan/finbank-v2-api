@@ -7,6 +7,13 @@ import { type CalendarPeriod, InvalidPeriodError, parseCalendarPeriod } from '..
 export type { CalendarPeriod };
 
 export const PIX_PAYMENT_STATUSES = ['COMPLETED', 'REJECTED'] as const;
+
+/** Origem funcional do pagamento (baseline 02 §42). Só classifica a operação; nunca autoriza nem muda regra. */
+export const PAYMENT_MODALITIES = ['PIX_KEY', 'PIX_COPY_PASTE', 'PIX_QR_STATIC'] as const;
+export type PaymentModality = (typeof PAYMENT_MODALITIES)[number];
+/** Modalidades do pagamento por BR Code, declaradas pela tela de origem. */
+export const CODE_MODALITIES = ['PIX_COPY_PASTE', 'PIX_QR_STATIC'] as const;
+export type CodeModality = (typeof CODE_MODALITIES)[number];
 export type PixPaymentStatus = (typeof PIX_PAYMENT_STATUSES)[number];
 
 /** Motivos de recusa persistidos: resultado financeiro, nunca falha técnica. */
@@ -57,7 +64,18 @@ export interface PaymentRequest {
 export interface ConfirmationRequest extends PaymentRequest {
   /** Registro da chave apresentado na prévia (L9). */
   readonly keyRef: string;
+  readonly modality: PaymentModality;
 }
+
+/** Confirmação a partir de um BR Code: o payload é interpretado de novo pela aplicação; o valor é sempre do pagador (N9). */
+export interface CodeConfirmationRequest {
+  readonly modality: CodeModality;
+  readonly payload: string;
+  readonly amountCents: bigint;
+  readonly keyRef: string;
+}
+
+export type PaymentConfirmation = { readonly form: 'KEY'; readonly request: ConfirmationRequest } | { readonly form: 'CODE'; readonly request: CodeConfirmationRequest };
 
 function parse(body: unknown, withRef: boolean): ConfirmationRequest | PaymentRequest {
   const expected = withRef ? ['amount', 'key', 'keyRef', 'keyType'] : ['amount', 'key', 'keyType'];
@@ -89,7 +107,48 @@ function parse(body: unknown, withRef: boolean): ConfirmationRequest | PaymentRe
     throw new InvalidPixPaymentRequestError([]);
   }
   const request = { keyType: keyType as PixKeyType, key: key as string, amountCents: amountCents as bigint };
-  return withRef ? { ...request, keyRef: keyRef as string } : request;
+  return withRef ? { ...request, keyRef: keyRef as string, modality: 'PIX_KEY' } : request;
+}
+
+/** Corpo do pagamento por BR Code: exatamente `modality`, `payload`, `amount` e `keyRef`. Sem coerção. */
+function parseCode(record: Record<string, unknown>): CodeConfirmationRequest {
+  const expected = ['amount', 'keyRef', 'modality', 'payload'];
+  const wrong: string[] = [];
+  const modality = CODE_MODALITIES.find((known) => known === record['modality']);
+  if (modality === undefined) {
+    wrong.push('modality');
+  }
+  const payload = record['payload'];
+  if (typeof payload !== 'string') {
+    wrong.push('payload');
+  }
+  const amountCents = parseAmount(record['amount']);
+  if (amountCents === null) {
+    wrong.push('amount');
+  }
+  const keyRef = record['keyRef'];
+  if (typeof keyRef !== 'string' || !UUID.test(keyRef)) {
+    wrong.push('keyRef');
+  }
+  if (wrong.length > 0) {
+    throw new InvalidPixPaymentRequestError(wrong.sort());
+  }
+  if (Object.keys(record).sort().join(',') !== expected.join(',')) {
+    throw new InvalidPixPaymentRequestError([]);
+  }
+  return { modality: modality as CodeModality, payload: payload as string, amountCents: amountCents as bigint, keyRef: keyRef as string };
+}
+
+/**
+ * Confirmação em um dos dois formatos: por chave (`keyType`, `key`, `amount`, `keyRef`; modalidade `PIX_KEY`) ou por
+ * BR Code (`modality`, `payload`, `amount`, `keyRef`). A presença de `modality` ou `payload` escolhe o formato.
+ */
+export function parsePaymentConfirmation(body: unknown): PaymentConfirmation {
+  const isRecord = typeof body === 'object' && body !== null && !Array.isArray(body) && Object.getPrototypeOf(body) === Object.prototype;
+  if (isRecord && (Object.hasOwn(body, 'modality') || Object.hasOwn(body, 'payload'))) {
+    return { form: 'CODE', request: parseCode(body as Record<string, unknown>) };
+  }
+  return { form: 'KEY', request: parseConfirmationRequest(body) };
 }
 
 export function parsePreviewRequest(body: unknown): PaymentRequest {
@@ -100,11 +159,15 @@ export function parseConfirmationRequest(body: unknown): ConfirmationRequest {
   return parse(body, true) as ConfirmationRequest;
 }
 
-/** Impressão digital da intenção: a mesma chave de idempotência com outro conteúdo é conflito. */
+/**
+ * Impressão digital da intenção: a mesma chave de idempotência com outro conteúdo é conflito. Para `PIX_KEY`, o formato
+ * da DEV-040 (as intenções já gravadas continuam repetíveis); nas outras modalidades, a modalidade entra no conteúdo.
+ * O payload do BR Code nunca entra: conta só o que foi resolvido (§29).
+ */
 export function paymentFingerprint(request: ConfirmationRequest): string {
-  return createHash('sha256')
-    .update(`pix-payment|${request.keyType}|${request.key}|${request.amountCents.toString(10)}|${request.keyRef}`, 'utf8')
-    .digest('hex');
+  const content = `${request.keyType}|${request.key}|${request.amountCents.toString(10)}|${request.keyRef}`;
+  const tagged = request.modality === 'PIX_KEY' ? `pix-payment|${content}` : `pix-payment|${request.modality}|${content}`;
+  return createHash('sha256').update(tagged, 'utf8').digest('hex');
 }
 
 /** Chave da operação do núcleo, derivada de tipo, ator e chave do pedido (ADR 011); o núcleo a torna única por workspace. */

@@ -155,7 +155,7 @@ describe('histórico de pagamentos e período do extrato (PactumJS, PostgreSQL r
     await kit.fund(s.workspaceId, s.payee.accountId, 500n);
     const back = randomUUID();
     const backId = await kit.keyOf(s.payer, 'RANDOM', back);
-    const request = { keyType: 'RANDOM' as const, key: back, amountCents: 100n, keyRef: backId };
+    const request = { keyType: 'RANDOM' as const, key: back, amountCents: 100n, keyRef: backId, modality: 'PIX_KEY' as const };
     const idem = `pix-${randomUUID()}`;
     const theirs = await new PrismaPixPaymentStore(h.app.client).confirm(
       { identityId: s.payee.person.id, workspaceId: s.workspaceId, role: 'CUSTOMER' },

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 import { normalizeKeyInput } from '../../../src/pix-key/domain/pix-key.js';
@@ -68,7 +69,7 @@ describe('valor', () => {
 describe('pedidos', () => {
   it('prévia: chave canônica, centavos; confirmação exige keyRef', () => {
     expect(parsePreviewRequest({ keyType: 'CPF', key: '529.982.247-25', amount: '10.00' })).toEqual({ keyType: 'CPF', key: '52998224725', amountCents: 1_000n });
-    expect(parseConfirmationRequest({ keyType: 'EMAIL', key: 'Ana@example.test', amount: '1.00', keyRef: KEY_REF })).toEqual({ keyType: 'EMAIL', key: 'ana@example.test', amountCents: 100n, keyRef: KEY_REF });
+    expect(parseConfirmationRequest({ keyType: 'EMAIL', key: 'Ana@example.test', amount: '1.00', keyRef: KEY_REF })).toEqual({ keyType: 'EMAIL', key: 'ana@example.test', amountCents: 100n, keyRef: KEY_REF, modality: 'PIX_KEY' });
   });
 
   it.each<[unknown, string[]]>([
@@ -94,13 +95,16 @@ describe('pedidos', () => {
   });
 
   it('impressão digital muda com chave, valor ou referência; chave do núcleo por pagador e chave do pedido', () => {
-    const base = { keyType: 'CPF' as const, key: '52998224725', amountCents: 100n, keyRef: KEY_REF };
+    const base = { keyType: 'CPF' as const, key: '52998224725', amountCents: 100n, keyRef: KEY_REF, modality: 'PIX_KEY' as const };
     const fp = paymentFingerprint(base);
     expect(fp).toMatch(/^[0-9a-f]{64}$/);
     expect(paymentFingerprint({ ...base })).toBe(fp);
-    for (const changed of [{ ...base, amountCents: 101n }, { ...base, key: '39053344705' }, { ...base, keyRef: PAYMENT }]) {
+    for (const changed of [{ ...base, amountCents: 101n }, { ...base, key: '39053344705' }, { ...base, keyRef: PAYMENT }, { ...base, modality: 'PIX_COPY_PASTE' as const }, { ...base, modality: 'PIX_QR_STATIC' as const }]) {
       expect(paymentFingerprint(changed)).not.toBe(fp);
     }
+    expect(paymentFingerprint({ ...base, modality: 'PIX_COPY_PASTE' })).not.toBe(paymentFingerprint({ ...base, modality: 'PIX_QR_STATIC' }));
+    // Intenções gravadas antes da modalidade continuam repetíveis: o formato de PIX_KEY é o da DEV-040.
+    expect(fp).toBe(createHash('sha256').update(`pix-payment|CPF|52998224725|100|${KEY_REF}`, 'utf8').digest('hex'));
     expect(paymentOperationKey(PAYER, 'chave-0001')).toMatch(/^[0-9a-f]{64}$/);
     expect(paymentOperationKey(PAYER, 'chave-0001')).not.toBe(paymentOperationKey(PAYMENT, 'chave-0001'));
   });
@@ -119,7 +123,7 @@ describe('apresentação do destinatário', () => {
 });
 
 describe('serviço', () => {
-  const stored: StoredPayment = { id: PAYMENT, status: 'REJECTED', rejectionReason: 'INSUFFICIENT_FUNDS', keyType: 'CPF', amountCents: 1_000n, createdAt: new Date('2026-11-30T12:00:00Z'), recipient: { name: 'Ana', cpf: '52998224725', email: 'ana@example.test' } };
+  const stored: StoredPayment = { id: PAYMENT, status: 'REJECTED', rejectionReason: 'INSUFFICIENT_FUNDS', keyType: 'CPF', modality: 'PIX_KEY', amountCents: 1_000n, createdAt: new Date('2026-11-30T12:00:00Z'), recipient: { name: 'Ana', cpf: '52998224725', email: 'ana@example.test' } };
   const store = (preview: PreviewResult, confirm: ConfirmResult = { kind: 'RECORDED', payment: stored, replayed: false }) => ({
     preview: vi.fn<PixPaymentStore['preview']>().mockResolvedValue(preview),
     confirm: vi.fn<PixPaymentStore['confirm']>().mockResolvedValue(confirm),
@@ -142,7 +146,7 @@ describe('serviço', () => {
     expect(s.confirm).not.toHaveBeenCalled();
     const body = { keyType: 'CPF', key: '52998224725', amount: '10.00', keyRef: KEY_REF };
     const result = await service.confirm(access, 'chave-0001', body, 'corr-0001');
-    const request = { keyType: 'CPF' as const, key: '52998224725', amountCents: 1_000n, keyRef: KEY_REF };
+    const request = { keyType: 'CPF' as const, key: '52998224725', amountCents: 1_000n, keyRef: KEY_REF, modality: 'PIX_KEY' as const };
     expect(s.confirm).toHaveBeenCalledWith(access, { request, idempotencyKey: 'chave-0001', fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(PAYER, 'chave-0001') }, 'corr-0001');
     expect(result).toEqual({ replayed: false, payment: { paymentId: PAYMENT, status: 'REJECTED', rejectionReason: 'INSUFFICIENT_FUNDS', modality: 'PIX_KEY', keyType: 'CPF', amount: '10.00', currency: 'BRL', recipient: { name: 'Ana', document: '***.982.247-**' }, createdAt: '2026-11-30T12:00:00.000Z' } });
     for (const [kind, code] of [['DENIED', 'ACCESS_LOST'], ['ARCHIVED', 'WORKSPACE_ARCHIVED'], ['NO_ACCOUNT', 'NOT_FOUND'], ['CONFLICT', 'IDEMPOTENCY_CONFLICT']] as const) {
@@ -197,7 +201,7 @@ describe('histórico: parâmetros e cursor', () => {
   });
 
   it('serviço pede um a mais e devolve o cursor só quando há continuação', async () => {
-    const at = (iso: string, id: string): StoredPayment => ({ id, status: 'COMPLETED', rejectionReason: null, keyType: 'CPF', amountCents: 100n, createdAt: new Date(iso), recipient: null });
+    const at = (iso: string, id: string): StoredPayment => ({ id, status: 'COMPLETED', rejectionReason: null, keyType: 'CPF', modality: 'PIX_KEY', amountCents: 100n, createdAt: new Date(iso), recipient: null });
     const rows = [at('2026-11-30T12:00:00.000Z', PAYMENT), at('2026-11-30T11:00:00.000Z', KEY_REF), at('2026-11-30T10:00:00.000Z', PAYER)];
     const fake = { preview: vi.fn<PixPaymentStore['preview']>(), confirm: vi.fn<PixPaymentStore['confirm']>(), find: vi.fn<PixPaymentStore['find']>(), history: vi.fn<PixPaymentStore['history']>().mockResolvedValue(rows) };
     const page = await new PixPaymentService(fake).history(access, { limit: '2', status: 'COMPLETED', from: '2026-11-30' });

@@ -1,7 +1,7 @@
 import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, PAGE_MAX_OFFSET } from './page.js';
 import { PROBLEMS, type ProblemCode } from './problem.js';
 import { MAX_ACTIVE_KEYS, PIX_KEY_TYPES } from '../pix-key/domain/pix-key.js';
-import { HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
+import { CODE_MODALITIES, HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT, PAYMENT_MODALITIES, PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../pix-payment/domain/pix-payment.js';
 import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
@@ -719,6 +719,35 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/pix/br-codes/generate': {
+      post: {
+        operationId: 'generatePixBrCode',
+        summary: 'BR Code estático (Copia e Cola) da própria chave ativa, com valor opcional; nome, cidade e campos técnicos vêm do servidor e nada é gravado',
+        security: SESSION_SECURITY,
+        parameters: CSRF_PARAMETER,
+        requestBody: { required: true, content: json('PixBrCodeGenerateRequest') },
+        responses: {
+          200: { description: 'Payload e dados de revisão; a imagem QR é feita a partir do payload', headers: CORRELATION, content: json('PixBrCode') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'PIX_KEY_NOT_FOUND', 'ACCOUNT_BLOCKED', 'WORKSPACE_ARCHIVED', 'BRCODE_KEY_NOT_REPRESENTABLE'),
+        },
+      },
+    },
+    '/api/v1/pix/br-codes/interpret': {
+      post: {
+        operationId: 'interpretPixBrCode',
+        summary: 'Interpreta um BR Code estático colado ou lido: valida, resolve o destinatário no workspace e devolve a revisão, sem movimentar saldo nem gravar nada',
+        security: SESSION_SECURITY,
+        parameters: CSRF_PARAMETER,
+        requestBody: { required: true, content: json('PixBrCodeInterpretRequest') },
+        responses: {
+          200: { description: 'Destinatário resolvido internamente, valor sugerido e referência da chave', headers: CORRELATION, content: json('PixBrCodeReview') },
+          ...problems(
+            ...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'PIX_KEY_NOT_FOUND', 'ACCOUNT_BLOCKED', 'WORKSPACE_ARCHIVED',
+            'PIX_SELF_TRANSFER_NOT_ALLOWED', 'BRCODE_INVALID', 'BRCODE_UNSUPPORTED',
+          ),
+        },
+      },
+    },
     '/api/v1/pix/payments': {
       get: {
         operationId: 'listOwnPixPayments',
@@ -738,14 +767,14 @@ export const OPENAPI_DOCUMENT = {
       },
       post: {
         operationId: 'confirmPixPayment',
-        summary: 'Confirma o PIX por chave pelo PaymentExecution; o resultado (concluído ou recusado) fica gravado e a mesma chave o devolve',
+        summary: 'Confirma o PIX por chave ou por BR Code estático pelo PaymentExecution; o resultado (concluído ou recusado) fica gravado e a mesma chave o devolve',
         security: SESSION_SECURITY,
         parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, ...CSRF_PARAMETER],
         requestBody: { required: true, content: json('PixPaymentConfirmation') },
         responses: {
           201: { description: 'Intenção gravada: COMPLETED com a transferência executada, ou REJECTED com o motivo e sem lançamento', headers: CORRELATION, content: json('PixPayment') },
           200: { description: 'Repetição da mesma chave e do mesmo conteúdo: a intenção original', headers: CORRELATION, content: json('PixPayment') },
-          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'IDEMPOTENCY_CONFLICT'),
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'PIX_KEY_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'IDEMPOTENCY_CONFLICT', 'BRCODE_INVALID', 'BRCODE_UNSUPPORTED'),
         },
       },
     },
@@ -1074,7 +1103,44 @@ export const OPENAPI_DOCUMENT = {
         },
       }),
       PixPaymentPreviewRequest: fields(PIX_PAYMENT_REQUEST),
-      PixPaymentConfirmation: fields({ ...PIX_PAYMENT_REQUEST, keyRef: { type: 'string', format: 'uuid', description: 'O keyRef da prévia: se a chave agora aponta para outro registro, a intenção é recusada (RECIPIENT_CHANGED)' } }),
+      PixBrCodeGenerateRequest: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['keyId'],
+        properties: {
+          keyId: { type: 'string', format: 'uuid', description: 'Chave PIX própria e ativa' },
+          amount: { type: 'string', pattern: '^[0-9]{1,10}\\.[0-9]{2}$', description: 'Valor sugerido opcional, em reais com duas casas, maior que zero' },
+        },
+      },
+      PixBrCode: fields({
+        payload: { type: 'string', maxLength: 512, description: 'Payload Copia e Cola (BR Code estático, reutilizável, txid ***)' },
+        keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
+        key: { type: 'string', description: 'Valor canônico da própria chave' },
+        amount: { type: ['string', 'null'], pattern: '^[0-9]+\\.[0-9]{2}$', description: 'Valor sugerido ou null' },
+        merchantName: { type: 'string', maxLength: 25, description: 'Nome de apresentação: sem acentos, em maiúsculas; não identifica o destinatário' },
+        merchantCity: { type: 'string', maxLength: 15 },
+      }),
+      PixBrCodeInterpretRequest: fields({ payload: { type: 'string', description: 'Texto do BR Code (até 512 caracteres ASCII; espaços nas pontas são ignorados)' } }),
+      PixBrCodeReview: fields({
+        modality: { type: 'string', enum: ['STATIC'] },
+        keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
+        keyRef: { type: 'string', format: 'uuid', description: 'Registro da chave resolvida, para a confirmação' },
+        amount: { type: ['string', 'null'], pattern: '^[0-9]+\\.[0-9]{2}$', description: 'Valor sugerido pelo código ou null' },
+        currency: { type: 'string', enum: ['BRL'] },
+        recipient: fields(PIX_RECIPIENT),
+      }),
+      PixPaymentConfirmation: {
+        description: 'Por chave (modalidade PIX_KEY) ou por BR Code estático (payload interpretado de novo na confirmação)',
+        oneOf: [
+          fields({ ...PIX_PAYMENT_REQUEST, keyRef: { type: 'string', format: 'uuid', description: 'O keyRef da prévia: se a chave agora aponta para outro registro, a intenção é recusada (RECIPIENT_CHANGED)' } }),
+          fields({
+            modality: { type: 'string', enum: [...CODE_MODALITIES], description: 'Tela de origem; só classifica a operação' },
+            payload: { type: 'string', description: 'O BR Code interpretado na revisão; nunca é chave de idempotência' },
+            amount: { ...PIX_PAYMENT_REQUEST.amount, description: 'Valor do pagador: o sugerido pelo código, alterado ou informado' },
+            keyRef: { type: 'string', format: 'uuid', description: 'O keyRef da interpretação: se a chave agora aponta para outro registro, a intenção é recusada (RECIPIENT_CHANGED)' },
+          }),
+        ],
+      },
       PixPaymentPreview: fields({
         keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
         keyRef: { type: 'string', format: 'uuid' },
@@ -1090,7 +1156,7 @@ export const OPENAPI_DOCUMENT = {
         paymentId: { type: 'string', format: 'uuid' },
         status: { type: 'string', enum: [...PIX_PAYMENT_STATUSES] },
         rejectionReason: { type: ['string', 'null'], enum: [...REJECTION_REASONS, null] },
-        modality: { type: 'string', enum: ['PIX_KEY'] },
+        modality: { type: 'string', enum: [...PAYMENT_MODALITIES], description: 'Origem do pagamento: chave, Copia e Cola ou QR Code estático' },
         keyType: { type: 'string', enum: [...PIX_KEY_TYPES] },
         amount: MONEY,
         currency: { type: 'string', enum: ['BRL'] },

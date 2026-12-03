@@ -445,7 +445,7 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
 | Rota | Resposta |
 |---|---|
 | `POST /api/v1/pix/payments/preview` com `{ keyType, key, amount }` | 200 `{ keyType, keyRef, amount, currency, recipient: { name, document } }`, sem gravar nada |
-| `POST /api/v1/pix/payments` com `Idempotency-Key` e `{ keyType, key, amount, keyRef }` | 201 (nova) ou 200 (repetição) com a intenção `{ paymentId, status, rejectionReason, modality, keyType, amount, currency, recipient, createdAt }` |
+| `POST /api/v1/pix/payments` com `Idempotency-Key` e `{ keyType, key, amount, keyRef }` (ou o formato por BR Code, DEV-049) | 201 (nova) ou 200 (repetição) com a intenção `{ paymentId, status, rejectionReason, modality, keyType, amount, currency, recipient, createdAt }` |
 | `GET /api/v1/pix/payments/{paymentId}` | A intenção do próprio pagador |
 
 - **Chave digitada:**
@@ -484,7 +484,7 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
   - **Outro conteúdo:** 409.
   - **Chave do núcleo:** SHA-256 de `pix-payment|pagador|chave`.
   - **Falha técnica:** não grava nada; repetir com a mesma chave executa uma vez.
-- **Extrato:** pagador e recebedor veem `TRANSFER` com `PIX_KEY` pelas rotas da DEV-032; recusas não entram no extrato.
+- **Extrato:** pagador e recebedor veem `TRANSFER` com a modalidade da intenção (`PIX_KEY`, ou a do BR Code na DEV-049) pelas rotas da DEV-032; recusas não entram no extrato.
 - **Histórico (DEV-041):** `GET /api/v1/pix/payments?limit=20&cursor=&status=&from=&to=` devolve `{ items, nextCursor }` com as intenções do próprio pagador, concluídas e recusadas.
   - **Ordem e itens:** da mais recente para a mais antiga, com desempate pelo id; cada item no formato da consulta por id.
   - **Paginação:** `limit` de 1 a 100 (padrão 20); cursor opaco, que só posiciona dentro do conjunto do pagador e do filtro.
@@ -492,6 +492,57 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
   - **Pagamentos recebidos:** aparecem no extrato, não no histórico.
 - **Sigilo:** nada de chave, CPF, e-mail ou nome na auditoria, nos logs ou nos erros.
 - **Migração `20261211000000_pix_payment`:** aditiva (tabela `pix_payment` e índice único `(workspace_id, id)` em `pix_key`).
+
+## BR Code estático (DEV-048)
+
+`src/br-code/`: geração e interpretação do PIX Copia e Cola (o QR Code é a mesma informação em imagem, feita na interface). Tudo interno: o código só resolve dentro da própria turma, e nenhuma URL ou serviço externo é consultado. Nada é gravado nem movimentado.
+
+| Rota | Resposta |
+|---|---|
+| `POST /api/v1/pix/br-codes/generate` com `{ keyId, amount? }` | 200 `{ payload, keyType, key, amount, merchantName, merchantCity }` |
+| `POST /api/v1/pix/br-codes/interpret` com `{ payload }` | 200 `{ modality: 'STATIC', keyType, keyRef, amount, currency, recipient: { name, document } }` |
+
+- **Referência:** subconjunto estático do BR Code conferido no Manual de Padrões para Iniciação do Pix (BCB), versão 2.10.0, seções 2.5 e 2.6. O CRC confere com os três exemplos publicados (`1D3D`, `64E4` e `F2DA`), usados nos testes.
+- **Geração:**
+  - **Chave:** só uma chave própria e ativa; o valor da chave, o nome e os campos técnicos vêm do servidor.
+  - **Estrutura fixa:** `00`, `26` (`00` = `br.gov.bcb.pix`, `01` = chave canônica), `52` = `0000`, `53` = `986`, `54` opcional, `58` = `BR`, `59`, `60` = `SAO PAULO`, `62` (`05` = `***`) e `63` (CRC). Não emite `01`: o código é reutilizável.
+  - **Nome (`59`):** nome do cadastro aprovado, sem acentos, em maiúsculas, só ASCII imprimível e cortado em 25 caracteres. Sem cadastro, o e-mail mascarado da prévia do PIX por chave. É só apresentação.
+  - **Determinística:** a mesma chave e o mesmo valor geram o mesmo código.
+  - **Valor:** opcional, com duas casas, maior que zero e até `9999999999.99` (limite da tag `54`).
+  - **Recusas:** chave alheia, excluída ou inexistente dá 404 `PIX_KEY_NOT_FOUND`; conta bloqueada dá 409 `ACCOUNT_BLOCKED`; turma arquivada dá 409 `WORKSPACE_ARCHIVED`; chave com mais de 77 caracteres (não cabe no template `26`) dá 422 `BRCODE_KEY_NOT_REPRESENTABLE`, nunca truncada.
+- **Interpretação:**
+  - **Ordem:** primeiro a validação estrutural (ASCII imprimível, até 512 caracteres, TLV, `00` primeiro, `63` último, CRC), depois os campos, depois a resolução.
+  - **Tolerância na entrada:** espaços e quebras de linha só nas pontas são ignorados.
+  - **422 `BRCODE_INVALID`:**
+    - tamanho que não fecha, tag repetida ou ausente, CRC errado ou campo fora do formato;
+    - valor que não segue `\d{1,10}\.\d{2}` ou que não é positivo;
+    - txid fora de `***` ou `[A-Za-z0-9]{1,25}`;
+    - chave que não é chave;
+    - tag reservada.
+  - **422 `BRCODE_UNSUPPORTED`:** código dinâmico (`26.25`), composto ou de recorrência (`80`–`99` com GUI Pix), uso único (`01` = `12`), saque (`26.03`), gorjeta (`55`–`57`), outra moeda, outro país, sem template Pix.
+  - **Campos ignorados:** `26.02` (texto livre, não exibido), templates de outros arranjos, `61` e `64` são validados como TLV e não usados.
+  - **Destinatário:** a chave é resolvida de novo na turma da sessão, pela mesma regra da prévia do PIX por chave. O nome e o CPF mascarado vêm do cadastro, nunca do código; uma chave excluída e cadastrada de novo resolve para o titular atual.
+  - **Mesmas recusas da prévia:** 404 `PIX_KEY_NOT_FOUND` (também para formatos do padrão que não existem aqui, como CNPJ); 422 `PIX_SELF_TRANSFER_NOT_ALLOWED`; 409 `ACCOUNT_BLOCKED`. Turma arquivada dá 409 `WORKSPACE_ARCHIVED`.
+  - **`keyRef`:** referência da chave resolvida, para a confirmação.
+  - **Valor sugerido:** a resposta não traz a chave.
+- **Sem limite de tentativas:** a interpretação só lê, como a prévia; valem o limite de corpo (10 KiB, 413) e o de 512 caracteres.
+- **Observabilidade:** spans `brcode.generate` e `brcode.interpret`; a linha de acesso traz `result` (`GENERATED`, `RESOLVED` ou `REJECTED`) e `code`. Nada de payload, chave, nome ou valor em logs, spans ou erros.
+
+## PIX por BR Code (DEV-049)
+
+O pagamento de um Copia e Cola ou de um QR Code estático usa a mesma rota, a mesma transação e as mesmas regras do PIX por chave. A interpretação da DEV-048 faz o papel da prévia; não há rota nova.
+
+- **Corpo da confirmação:** `POST /api/v1/pix/payments` com `Idempotency-Key` e `{ modality, payload, amount, keyRef }`, campos exatos.
+  - **`modality`:** `PIX_COPY_PASTE` ou `PIX_QR_STATIC`, declarada pela interface conforme a origem; outro valor, ou a falta dele com `payload`, dá 400 `VALIDATION_ERROR`.
+  - **`amount`:** sempre o valor do pagador, com duas casas e maior que zero, mesmo quando o código traz valor sugerido (que pode ser mantido ou alterado). Sem valor válido, nada é executado.
+  - **`keyRef`:** a referência devolvida pela interpretação.
+  - **Formato por chave:** continua igual; misturar campos dos dois formatos dá 400.
+- **Nova interpretação:** o servidor decodifica o payload de novo (código inválido dá 422 `BRCODE_INVALID`; não suportado, 422 `BRCODE_UNSUPPORTED`; formato de chave que não existe aqui, 404 `PIX_KEY_NOT_FOUND`) e segue com a chave do código, o valor do pagador e a modalidade declarada.
+- **Mesma transação do PIX por chave:** chave resolvida de novo na turma da sessão e conferida contra o `keyRef` (`RECIPIENT_CHANGED` se mudou), mesmas recusas persistidas (`INSUFFICIENT_FUNDS`, `PAYER_ACCOUNT_BLOCKED`, `SELF_TRANSFER`, `RECIPIENT_UNAVAILABLE`, `INTEGRITY_HOLD`) e execução pelo PaymentExecution (`TRANSFER` na modalidade do código).
+- **Reutilização e idempotência:** o código estático é reutilizável; cada `Idempotency-Key` é uma intenção. A impressão digital leva modalidade, tipo e valor canônico da chave, valor e `keyRef`, mas não o payload: o mesmo pedido com outro nome no código é o mesmo conteúdo. A chave do núcleo continua `pix-payment|pagador|chave`. Para pedidos por chave, a impressão digital é a mesma de antes.
+- **Modalidade da intenção:** coluna `modality` em `pix_payment`, devolvida na consulta e no histórico. O trigger da intenção concluída confere também a modalidade da operação.
+- **Migração `20261214000000_pix_payment_modality`:** aditiva. As intenções já gravadas recebem `PIX_KEY` pelo valor padrão da coluna, que é retirado em seguida: toda inserção nova declara a modalidade.
+- **Sigilo:** nada de payload, chave, nome ou valor em logs, spans ou erros.
 
 ## Relógio simulado (DEV-025)
 

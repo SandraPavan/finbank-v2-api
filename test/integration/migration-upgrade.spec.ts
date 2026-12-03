@@ -13,6 +13,7 @@ const run = promisify(execFile);
 const prismaBin = resolve('node_modules/.bin/prisma');
 const UPGRADE_DB = 'finbank_v2_upgrade_check';
 const BLOCKED_DB = 'finbank_v2_upgrade_blocked';
+const MODALITY_DB = 'finbank_v2_upgrade_modality';
 const BEFORE = ['00000000000000_baseline', '20261119000000_payment_execution_core'];
 const AFTER = [
   '20261120000000_payment_reversal_reconciliation',
@@ -38,6 +39,7 @@ const AFTER = [
   '20261211000000_pix_payment',
   '20261212000000_pix_payment_history_index',
   '20261213000000_integrity_hold',
+  '20261214000000_pix_payment_modality',
 ];
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -62,6 +64,7 @@ describe('migração aditiva sobre dados existentes', () => {
   let upgraded: PrismaService | undefined;
   let runtime: PrismaService | undefined;
   let blocked: PrismaService | undefined;
+  let withPayment: PrismaService | undefined;
 
   beforeAll(async () => {
     main = new PrismaService({ databaseUrl: mainUrl });
@@ -73,8 +76,10 @@ describe('migração aditiva sobre dados existentes', () => {
     await runtime?.onModuleDestroy();
     await upgraded?.onModuleDestroy();
     await blocked?.onModuleDestroy();
+    await withPayment?.onModuleDestroy();
     await main?.client.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${UPGRADE_DB}" WITH (FORCE)`);
     await main?.client.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${BLOCKED_DB}" WITH (FORCE)`);
+    await main?.client.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${MODALITY_DB}" WITH (FORCE)`);
     await main?.onModuleDestroy();
   });
 
@@ -190,5 +195,37 @@ describe('migração aditiva sobre dados existentes', () => {
     expect(await structure()).toEqual(before);
     const rows = await db.$queryRaw<{ id: string; status: string }[]>`SELECT "id"::text AS "id", "status"::text AS "status" FROM "user_identity"`;
     expect(rows).toEqual([{ id: WS, status: 'ACTIVE' }]);
+  });
+
+  it('modalidade da intenção (DEV-049): intenção anterior fica PIX_KEY, sem disparar a imutabilidade; inserção nova precisa declarar', async () => {
+    await main.client.$executeRawUnsafe(`CREATE DATABASE "${MODALITY_DB}"`);
+    const url = new URL(mainUrl);
+    url.pathname = `/${MODALITY_DB}`;
+    const modality = '20261214000000_pix_payment_modality';
+    for (const migration of [...BEFORE, ...AFTER.slice(0, AFTER.indexOf(modality))]) {
+      await prisma(url.toString(), 'db', 'execute', '--file', `prisma/migrations/${migration}/migration.sql`);
+    }
+    withPayment = new PrismaService({ databaseUrl: url.toString() });
+    await withPayment.onModuleInit();
+    const db = withPayment.client;
+    const payer = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const reviewed = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    await db.$executeRaw`INSERT INTO "workspace" ("id", "alias") VALUES (${WS}::uuid, 'turma-anterior')`;
+    await db.$executeRaw`INSERT INTO "account" ("id", "workspace_id", "kind") VALUES (${ACCOUNT}::uuid, ${WS}::uuid, 'STANDARD')`;
+    await db.$executeRaw`INSERT INTO "user_identity" ("id", "status", "profile", "email", "workspace_id") VALUES (${payer}::uuid, 'ACTIVE', 'CUSTOMER', 'c@example.test', ${WS}::uuid)`;
+    await db.$executeRaw`INSERT INTO "customer_account" ("identity_id", "workspace_id", "account_id") VALUES (${payer}::uuid, ${WS}::uuid, ${ACCOUNT}::uuid)`;
+    const insert = (key: string) => db.$executeRaw`
+      INSERT INTO "pix_payment" ("workspace_id", "payer_identity_id", "payer_account_id", "idempotency_key", "request_fingerprint", "key_type",
+                                 "amount_cents", "reviewed_key_id", "status", "rejection_reason")
+      VALUES (${WS}::uuid, ${payer}::uuid, ${ACCOUNT}::uuid, ${key}, ${'c'.repeat(64)}, 'CPF', 100, ${reviewed}::uuid, 'REJECTED', 'RECIPIENT_CHANGED')`;
+    await insert('anterior-0001');
+
+    await prisma(url.toString(), 'db', 'execute', '--file', `prisma/migrations/${modality}/migration.sql`);
+
+    expect(await db.$queryRaw`SELECT "idempotency_key" AS "key", "modality"::text AS "modality" FROM "pix_payment"`).toEqual([{ key: 'anterior-0001', modality: 'PIX_KEY' }]);
+    const [column] = await db.$queryRaw<{ nullable: string; defaultValue: string | null }[]>`
+      SELECT is_nullable AS "nullable", column_default AS "defaultValue" FROM information_schema.columns WHERE table_name = 'pix_payment' AND column_name = 'modality'`;
+    expect(column).toEqual({ nullable: 'NO', defaultValue: null });
+    await expect(insert('posterior-0001')).rejects.toThrow(/modality/);
   });
 });

@@ -3,6 +3,7 @@ import { AccessModule } from './access/access.module.js';
 import { AdministrationModule } from './administration/administration.module.js';
 import { AuthenticationModule } from './authentication/authentication.module.js';
 import { BankAccountModule } from './bank-account/bank-account.module.js';
+import { BrCodeModule } from './br-code/br-code.module.js';
 import { WorkspacePreparationModule } from './workspace-preparation/workspace-preparation.module.js';
 import type { AppConfig } from './config/app-config.js';
 import { EducationModule } from './education/education.module.js';
@@ -35,6 +36,7 @@ export class AppModule {
         EnrollmentModule,
         authentication,
         BankAccountModule.forRoot(config),
+        BrCodeModule,
         WorkspacePreparationModule.forRoot(config),
         HealthModule,
         HttpModule,
