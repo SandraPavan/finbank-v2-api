@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type DefectCatalog, DEFECT_CATALOG, OPERATION_KEYS, validateCatalog } from '../../../src/education/defect-catalog.js';
+import { type DefectCatalog, DEFECT_CATALOG, OPERATION_KEY_PATTERN, OPERATION_KEYS, validateCatalog } from '../../../src/education/defect-catalog.js';
 import {
   hashLabCode,
   InvalidEducationalConfigError,
@@ -193,12 +193,34 @@ describe('parseOperation', () => {
 });
 
 describe('catálogo', () => {
-  it('catálogo vigente: vazio, versionado, sem operações e congelado', () => {
-    expect(DEFECT_CATALOG).toEqual({ version: '2026.11.1', operations: [], defects: [], labPresets: [] });
-    expect(OPERATION_KEYS).toEqual([]);
+  it('catálogo vigente: sem defeitos nem presets, versionado e congelado', () => {
+    expect(DEFECT_CATALOG).toEqual({ version: '2026.11.1', operations: OPERATION_KEYS, defects: [], labPresets: [] });
     for (const part of [DEFECT_CATALOG, DEFECT_CATALOG.defects, DEFECT_CATALOG.labPresets, DEFECT_CATALOG.operations]) {
       expect(Object.isFrozen(part)).toBe(true);
     }
+  });
+
+  it('lista pública de operações: todas as operações de cliente, chaves válidas e únicas', () => {
+    expect(OPERATION_KEYS).toEqual([
+      'ACCOUNT_OPENING_REQUEST',
+      'ACCOUNT_OPENING_STATUS',
+      'ACCOUNT_BALANCE_READ',
+      'ACCOUNT_STATEMENT_READ',
+      'PIX_KEY_REGISTER',
+      'PIX_KEY_LIST',
+      'PIX_KEY_DELETE',
+      'PIX_PAYMENT_PREVIEW',
+      'PIX_PAYMENT_CONFIRM',
+      'PIX_PAYMENT_HISTORY',
+      'PIX_PAYMENT_RECEIPT',
+      'BR_CODE_GENERATE',
+      'BR_CODE_INTERPRET',
+    ]);
+    expect(new Set(OPERATION_KEYS).size).toBe(OPERATION_KEYS.length);
+    for (const key of OPERATION_KEYS) {
+      expect(key).toMatch(OPERATION_KEY_PATTERN);
+    }
+    expect(Object.isFrozen(OPERATION_KEYS)).toBe(true);
   });
 
   const OP = 'OPERACAO_FICTICIA';

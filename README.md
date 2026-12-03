@@ -308,7 +308,7 @@ Comandos: `bootstrap`, `workspace create --alias <alias> --modality SHARED|ISOLA
 
 - **Padrão sem defeitos:** workspace sem configuração resolve `STUDENT` com preset `NONE`, revisão 0. `ALL` e `LAB` só valem escritos na alteração; `STUDENT` sem preset é rejeitado; `CONTROLLED` começa vazio.
 - **Quem lê e altera:** o ator é o acesso confirmado pela autorização (`WorkspaceAccess`). Só `FACILITATOR` do próprio workspace lê ou altera, conferido antes de interpretar o conteúdo; `CUSTOMER` é recusado.
-- **Catálogo (`defect-catalog.ts`):** versão `AAAA.MM.N`, lista pública de operações (`OPERATION_KEYS`, vazia até existirem casos de uso que as declarem) e, por defeito, operações afetadas e incompatibilidades simétricas. `validateCatalog` recusa o que estiver fora disso e presets com par incompatível. O catálogo vigente é **vazio**: zero defeitos executáveis.
+- **Catálogo (`defect-catalog.ts`):** versão `AAAA.MM.N`, lista pública de operações (`OPERATION_KEYS`, desde a DEV-051 com todas as operações de cliente, independentemente de haver defeito) e, por defeito, operações afetadas e incompatibilidades simétricas. `validateCatalog` recusa o que estiver fora disso e presets com par incompatível. O catálogo vigente é **vazio**: zero defeitos executáveis.
 - **Política (`educational-policy.ts`):** `affectsSecurity` nunca em `SHARED`; resultado na ordem do catálogo, imutável; combinação incompatível é rejeitada (sem precedência); cada alteração cria a revisão seguinte com a versão do catálogo; revisão criada com outra versão do catálogo não ativa nada (`stale`).
 - **Por operação:** `isDefectActive(resolvida, operação, defeito, catálogo)` só é verdadeiro para defeito resolvido no workspace e declarado para a operação; operação desconhecida é erro.
 - **Mensagens:** citam o campo e a regra, nunca o valor recebido, o código nem o hash.
@@ -318,9 +318,17 @@ Comandos: `bootstrap`, `workspace create --alias <alias> --modality SHARED|ISOLA
 - Sem revisão gravada, vale a revisão 0 (`STUDENT`/`NONE`); consultar não grava. A resposta traz `revision`, `catalogVersion`, `stale`, `mode`, o tipo do preset, `enabledDefectIds`, `environment` e `availableDefectIds`.
 - `PATCH` recebe `{ "baseRevision": n, "configuration": { ... } }`; `baseRevision` diferente da vigente é 409 `CONFIGURATION_CONFLICT`. Configuração recusada é 422 `EDUCATIONAL_CONFIG_INVALID`, sem detalhe; corpo fora do formato, 400.
 - Cada alteração grava a revisão seguinte (tabela `educational_config_revision`, só inserção também para o dono) e a auditoria na mesma transação; o vínculo é reconferido nela. Grava-se o hash do código de laboratório, nunca o código, e a resposta mostra só `{ "kind": "LAB" }`.
-- O ambiente vem de `FINBANK_ENVIRONMENT`. A revisão ainda não é consultada pelos casos de uso: isso entra com o primeiro defeito.
+- O ambiente vem de `FINBANK_ENVIRONMENT`.
 
-Os testes ficam em `test/unit/education/`, com catálogo e operações fictícios (`fixture-catalog.ts`) que só existem nos testes e não correspondem a nenhum laboratório.
+**Consulta pelos casos de uso (DEV-051):** porta `DefectSwitch` (`application/defect-switch.ts`, token `DEFECT_SWITCH`), único ponto da educação que outros módulos podem importar. O `EducationModule` é global e exporta só essa porta.
+
+- `isActive({ workspaceId }, operação, defeito)`: lê a revisão vigente do workspace a cada consulta (sem cache), resolve com o catálogo e o ambiente e aplica `isDefectActive`. O workspace vem do acesso confirmado ou da resolução que o próprio caso de uso já faz, nunca de um campo enviado pelo cliente.
+- Operação fora de `OPERATION_KEYS` é erro de programação. Falha de leitura da configuração resulta em inativo, sem registro: a operação segue o comportamento padrão.
+- Com o catálogo vigente (sem defeitos), a resposta é sempre inativo. Nenhum caso de uso consulta a porta ainda.
+- PaymentExecution (ledger e saldos) e reconciliação nunca dependem da educação (teste de arquitetura). A porta não registra logs nem spans.
+- Fora dos testes, o catálogo é sempre o de `defect-catalog.ts`; os testes trocam o provider `EDUCATIONAL_CATALOG` por um catálogo fictício.
+
+Os testes ficam em `test/unit/education/` e `test/integration/education/` (PostgreSQL real, duas turmas), com catálogo e operações fictícios (`fixture-catalog.ts`) que só existem nos testes e não correspondem a nenhum laboratório.
 
 ## Execução financeira (DEV-010)
 

@@ -87,9 +87,11 @@ describe('defeito por operação', () => {
     expect(isDefectActive({ ...resolved, catalogVersion: '2025.12.1' }, OP_X, ID_A, FIXTURE_CATALOG)).toBe(false);
   });
 
-  it('catálogo vigente: nenhuma operação existe, então nada pode ser consultado', () => {
+  it('catálogo vigente: operações conhecidas sempre inativas; operação fora da lista é erro', () => {
     const current = resolve(defaultWorkspaceConfig(WS_A, DEFECT_CATALOG), DEFECT_CATALOG, 'ISOLATED');
-    expect(DEFECT_CATALOG.operations).toEqual([]);
+    for (const operation of DEFECT_CATALOG.operations) {
+      expect(isDefectActive(current, operation, ID_A, DEFECT_CATALOG)).toBe(false);
+    }
     expect(() => isDefectActive(current, OP_X, ID_A, DEFECT_CATALOG)).toThrow();
   });
 

@@ -308,11 +308,41 @@ describe('arquitetura dos modos educacionais', () => {
     }
   });
 
-  it('só a raiz o compõe; nenhum outro módulo, financeiro ou não, depende dele', () => {
-    const users = files.filter((f) => !f.path.startsWith('education/') && imports(f.text).some((s) => /\/education\//.test(s)));
-    expect(users.map((f) => f.path)).toEqual(['app.module.ts']);
+  it('só a raiz o compõe; os demais módulos só podem importar a porta de consulta', () => {
+    const outside = files.filter((f) => !f.path.startsWith('education/'));
+    const composers = outside.filter((f) => imports(f.text).some((s) => /\/education\/education\.module\.js$/.test(s)));
+    expect(composers.map((f) => f.path)).toEqual(['app.module.ts']);
+    for (const file of outside.filter((f) => f.path !== 'app.module.ts')) {
+      for (const spec of imports(file.text).filter((s) => /\/education\//.test(s))) {
+        expect(spec, file.path).toMatch(/\/education\/application\/defect-switch\.js$/);
+      }
+    }
     for (const file of module) {
       expect(imports(file.text).join(' '), file.path).not.toMatch(/payment-execution|reconciliation|administration|authentication/);
+    }
+  });
+
+  it('PaymentExecution (ledger e saldos) e reconciliação nunca dependem dos modos educacionais', () => {
+    const financial = files.filter((f) => f.path.startsWith('payment-execution/') || f.path.startsWith('reconciliation/'));
+    expect(financial.length).toBeGreaterThan(0);
+    for (const file of financial) {
+      expect(imports(file.text).join(' '), file.path).not.toMatch(/education/);
+      expect(file.text, file.path).not.toMatch(/DEFECT_SWITCH|DefectSwitch/);
+    }
+  });
+
+  it('a porta de consulta não importa NestJS, Prisma nem adaptadores, e não registra logs', () => {
+    const port = module.find((f) => f.path === 'education/application/defect-switch.ts');
+    expect(port).toBeDefined();
+    for (const spec of imports(port!.text)) {
+      expect(spec).toMatch(/^\.\.\/[a-z-]+\.js$|^\.\/educational-config\.service\.js$/);
+    }
+    expect(port!.text).not.toMatch(/console\.|Logger|logger|span|trace/i);
+  });
+
+  it('o catálogo fictício dos testes nunca chega ao código de produção', () => {
+    for (const file of files) {
+      expect(file.text, file.path).not.toMatch(/FICTITIOUS|fixture-catalog|FIXTURE_CATALOG/);
     }
   });
 });

@@ -16,10 +16,24 @@ export const CATALOG_VERSION_PATTERN = /^[0-9]{4}\.(0[1-9]|1[0-2])\.[1-9][0-9]{0
 export const OPERATION_KEY_PATTERN = /^[A-Z][A-Z0-9_]{2,63}$/;
 
 /**
- * Operações em que um defeito pode se manifestar. Vazia: cada operação entra com o caso de uso
- * que a implementa, na história correspondente.
+ * Operações de cliente que um caso de uso pode informar ao consultar a ativação de um defeito.
+ * Lista pública e estável: cobre todas as operações de cliente, independentemente de haver defeito.
  */
-export const OPERATION_KEYS: readonly string[] = Object.freeze([]);
+export const OPERATION_KEYS: readonly string[] = Object.freeze([
+  'ACCOUNT_OPENING_REQUEST',
+  'ACCOUNT_OPENING_STATUS',
+  'ACCOUNT_BALANCE_READ',
+  'ACCOUNT_STATEMENT_READ',
+  'PIX_KEY_REGISTER',
+  'PIX_KEY_LIST',
+  'PIX_KEY_DELETE',
+  'PIX_PAYMENT_PREVIEW',
+  'PIX_PAYMENT_CONFIRM',
+  'PIX_PAYMENT_HISTORY',
+  'PIX_PAYMENT_RECEIPT',
+  'BR_CODE_GENERATE',
+  'BR_CODE_INTERPRET',
+]);
 
 export interface DefectDefinition {
   readonly id: string;
