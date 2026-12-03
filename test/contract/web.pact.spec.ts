@@ -18,6 +18,7 @@ import { PaymentExecutionService } from '../../src/payment-execution/application
 import { PrismaIntegrityStore } from '../../src/reconciliation/adapters/prisma-integrity.store.js';
 import { PrismaReconciliationReader } from '../../src/reconciliation/adapters/prisma-reconciliation.reader.js';
 import { IntegrityService } from '../../src/reconciliation/application/integrity.service.js';
+import { DEFECT_CATALOG } from '../../src/education/defect-catalog.js';
 import { startApp } from '../integration/authentication/http-support.js';
 import { networkGuardActive } from '../support/network-guard.js';
 import { type AuthHarness, authHarness } from '../integration/authentication/support.js';
@@ -44,6 +45,8 @@ const WS_POLICY_CONFLICT = '9a000000-0000-4000-8000-000000000002';
 const WS_ARCHIVED = '9a000000-0000-4000-8000-000000000003';
 const WS_CLOCK = '9a000000-0000-4000-8000-000000000004';
 const WS_CLOCK_CONFLICT = '9a000000-0000-4000-8000-000000000005';
+const WS_EDUCATION = ['9a000000-0000-4000-8000-000000000009', '9a000000-0000-4000-8000-00000000000a', '9a000000-0000-4000-8000-00000000000b', '9a000000-0000-4000-8000-00000000000c'];
+const WS_EDUCATION_CONFLICT = '9a000000-0000-4000-8000-00000000000d';
 const WS_ALL = '9a000000-0000-4000-8000-000000000006';
 const R_LISTED = '9b000000-0000-4000-8000-000000000001';
 const R_APPROVE = '9b000000-0000-4000-8000-000000000002';
@@ -462,6 +465,20 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     }),
     'sessão de facilitador com turma arquivada': state(async () => {
       await linkedWorkspace(WS_ARCHIVED, 'ARCHIVED');
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com turmas na configuração educacional inicial': state(async () => {
+      for (const id of WS_EDUCATION) {
+        await linkedWorkspace(id);
+      }
+      await enter(facilitator);
+    }),
+    'sessão de facilitador com configuração educacional já alterada': state(async () => {
+      await linkedWorkspace(WS_EDUCATION_CONFLICT);
+      await h.db.client.educationalConfigRevision.createMany({
+        skipDuplicates: true,
+        data: [{ workspaceId: WS_EDUCATION_CONFLICT, revision: 1, catalogVersion: DEFECT_CATALOG.version, mode: 'CONTROLLED', enabledDefectIds: [], createdBy: FACILITATOR }],
+      });
       await enter(facilitator);
     }),
     'sessão de facilitador com relógio já alterado': state(async () => {
