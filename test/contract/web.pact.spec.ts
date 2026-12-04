@@ -13,6 +13,8 @@ import { RandomSessionSecrets } from '../../src/authentication/adapters/random-s
 import { issueTemporaryCredential } from '../../src/administration/adapters/temporary-credential-sql.js';
 import { hashEnrollmentCode } from '../../src/enrollment/domain/enrollment-code.js';
 import { hashStatusCredential } from '../../src/onboarding/domain/status-credential.js';
+import { PrismaOutboxDeliveryStore } from '../../src/notifications/adapters/prisma-outbox-delivery.store.js';
+import { OutboxDeliveryService } from '../../src/notifications/application/outbox-delivery.service.js';
 import { PrismaPaymentExecutionStore } from '../../src/payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionService } from '../../src/payment-execution/application/payment-execution.service.js';
 import { PrismaIntegrityStore } from '../../src/reconciliation/adapters/prisma-integrity.store.js';
@@ -73,6 +75,9 @@ const PAYEE_REQUEST = '9b000000-0000-4000-8000-000000000102';
 const PAYEE_CPF = '71460238001';
 const customerPayer = { alias: ALIAS, email: 'pagador@contrato.test' };
 const REUSED_PAYMENT_KEY = 'chave-contrato-pix-pagamento-repetida';
+// PIX Automático: o recebedor do contrato pede ao pagador do contrato (chave de e-mail); termos combinados com o consumidor.
+const customerPayee = { alias: ALIAS, email: 'recebedor@contrato.test' };
+const AUTO_TERMS = { payerKeyType: 'EMAIL', payerKey: customerPayer.email, description: 'Assinatura de contrato', defaultAmount: '10.00', suggestedLimit: '20.00', dueDay: 5, startDate: '2090-01-10' };
 // Integridade: turma própria, porque bloqueios não são apagáveis; dois saldos alterados que se compensam (só no teste).
 const WS_HELD = '9a000000-0000-4000-8000-000000000008';
 const HELD_ALIAS = 'turma-integridade';
@@ -270,6 +275,63 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     })).id;
     await enter(customerPayer);
     return keyRef;
+  }
+
+  /** Escrita real por HTTP com a sessão atual (cookie e CSRF); devolve o corpo. */
+  async function call(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<Record<string, unknown>> {
+    const headers: Record<string, string> = { cookie: context.cookie ?? '', 'x-csrf-token': csrfToken(context.secret) };
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+    }
+    if (idempotencyKey !== undefined) {
+      headers['idempotency-key'] = idempotencyKey;
+    }
+    const response = await fetch(`${server.url}/api/v1${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    expect(response.status, `${method} ${path}`).toBeLessThan(300);
+    return (await response.json()) as Record<string, unknown>;
+  }
+
+  /** Pagador e recebedor do PIX por chave, e o pagador com chave de e-mail ativa (a chave que o recebedor informa). */
+  async function autoParties(): Promise<void> {
+    await payerAndPayee();
+    const db = h.db.client;
+    if ((await db.pixKey.count({ where: { identityId: CUSTOMER_PAYER, status: 'ACTIVE', type: 'EMAIL' } })) === 0) {
+      const payer = await db.customerAccount.findUniqueOrThrow({ where: { identityId: CUSTOMER_PAYER } });
+      await db.pixKey.create({
+        data: { workspaceId: WORKSPACE, identityId: CUSTOMER_PAYER, accountId: payer.accountId, type: 'EMAIL', value: customerPayer.email, status: 'ACTIVE', idempotencyKey: `estado-${randomUUID()}`, requestFingerprint: 'a'.repeat(64) },
+      });
+    }
+  }
+
+  /** Solicitação nova pedida pelo recebedor por HTTP; a sessão fica com o recebedor. */
+  async function requestedAuthorization(): Promise<string> {
+    await autoParties();
+    await enter(customerPayee);
+    const body = await call('POST', '/pix/automatic/authorizations', AUTO_TERMS, `estado-auto-${randomUUID()}`);
+    return body['authorizationId'] as string;
+  }
+
+  /** Autorização aprovada pelo pagador (limite 15,00), com a primeira competência agendada; a sessão fica com o recebedor. */
+  async function activeAuthorization(): Promise<{ authorizationId: string; occurrenceId: string }> {
+    const authorizationId = await requestedAuthorization();
+    await enter(customerPayer);
+    await call('POST', `/pix/automatic/authorizations/${authorizationId}/approve`, { approvedLimit: '15.00' });
+    const occurrence = await h.db.client.pixAutomaticOccurrence.findFirstOrThrow({ where: { authorizationId, status: 'SCHEDULED' }, select: { id: true } });
+    await enter(customerPayee);
+    return { authorizationId, occurrenceId: occurrence.id };
+  }
+
+  /** Entrega a outbox da turma do contrato como o worker faria. */
+  async function deliverOutbox(): Promise<void> {
+    const delivery = new OutboxDeliveryService(new PrismaOutboxDeliveryStore(h.app.client), { batch: 500, policy: { attempts: 5, retrySeconds: 1 } });
+    for (let round = 0; round < 50; round += 1) {
+      const pending = await h.db.client.outboxEvent.count({ where: { workspaceId: WORKSPACE, status: { in: ['PENDING', 'RETRY_WAIT'] } } });
+      if (pending === 0) {
+        return;
+      }
+      await delivery.deliver();
+    }
+    throw new Error('outbox do contrato não esvaziou');
   }
 
   /**
@@ -590,6 +652,27 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       const keyRef = await heldWorkspace();
       await enter(customerHeld);
       return { keyRef };
+    }),
+    'sessão de cliente recebedor com chave do pagador': state(async () => {
+      await autoParties();
+      await enter(customerPayee);
+    }),
+    'sessão de cliente pagador com solicitação pendente': state(async () => {
+      const authorizationId = await requestedAuthorization();
+      await enter(customerPayer);
+      return { authorizationId };
+    }),
+    'sessão de cliente recebedor com autorização ativa e competência agendada': state(() => activeAuthorization()),
+    'sessão de cliente pagador com notificações entregues': state(async () => {
+      // As anteriores ficam lidas: a lista de não lidas tem só a solicitação nova.
+      await autoParties();
+      await deliverOutbox();
+      await call('POST', '/notifications/read-all');
+      const authorizationId = await requestedAuthorization();
+      await deliverOutbox();
+      await enter(customerPayer);
+      const notification = await h.db.client.notification.findFirstOrThrow({ where: { identityId: CUSTOMER_PAYER, authorizationId }, select: { id: true } });
+      return { notificationId: notification.id };
     }),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });
