@@ -1,12 +1,17 @@
 // Configuração do worker de PIX Automático (DEV-056), validada na partida. Os valores iniciais vêm do v0.9.3 §22.2 e são
 // configuráveis (N7). Mensagens de erro nunca trazem o valor recebido.
 import type { LogLevel } from '../observability/log.js';
+import type { RecoveryPolicy } from '../pix-automatic/domain/recovery.js';
 import { InvalidConfigError, loadTraceConfig, parseDatabaseUrl, parseEnvironmentKind, parseLogLevel, type TraceConfig } from './app-config.js';
 
 export const DEFAULT_WORKER_CYCLE_SECONDS = 30;
 export const DEFAULT_WORKER_LEASE_SECONDS = 60;
 export const DEFAULT_WORKER_CLAIM_BATCH = 50;
 export const DEFAULT_WORKER_WAKE_POLL_MS = 1_000;
+export const DEFAULT_WORKER_RETRY_ATTEMPTS = 3;
+export const DEFAULT_WORKER_RETRY_FIRST_DELAY_SECONDS = 60;
+export const DEFAULT_WORKER_RETRY_NEXT_DELAY_SECONDS = 300;
+export const DEFAULT_WORKER_RECOVERY_WINDOW_SECONDS = 86_400;
 
 export interface WorkerConfig {
   readonly databaseUrl: string;
@@ -21,6 +26,8 @@ export interface WorkerConfig {
   readonly claimBatch: number;
   /** Intervalo da consulta aos pedidos de ciclo imediato (varredura), em milissegundos. */
   readonly wakePollMs: number;
+  /** Série de tentativas técnicas (DEV-058, D58): tentativas, intervalos e janela pelo tempo real. */
+  readonly recovery: RecoveryPolicy;
 }
 
 function bounded(variable: string, raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -44,5 +51,11 @@ export function loadWorkerConfig(env: Readonly<Record<string, string | undefined
     leaseSeconds: bounded('WORKER_LEASE_SECONDS', env['WORKER_LEASE_SECONDS'], DEFAULT_WORKER_LEASE_SECONDS, 1, 600),
     claimBatch: bounded('WORKER_CLAIM_BATCH', env['WORKER_CLAIM_BATCH'], DEFAULT_WORKER_CLAIM_BATCH, 1, 500),
     wakePollMs: bounded('WORKER_WAKE_POLL_MS', env['WORKER_WAKE_POLL_MS'], DEFAULT_WORKER_WAKE_POLL_MS, 100, 10_000),
+    recovery: {
+      attempts: bounded('WORKER_RETRY_ATTEMPTS', env['WORKER_RETRY_ATTEMPTS'], DEFAULT_WORKER_RETRY_ATTEMPTS, 1, 10),
+      firstDelaySeconds: bounded('WORKER_RETRY_FIRST_DELAY_SECONDS', env['WORKER_RETRY_FIRST_DELAY_SECONDS'], DEFAULT_WORKER_RETRY_FIRST_DELAY_SECONDS, 1, 3_600),
+      nextDelaySeconds: bounded('WORKER_RETRY_NEXT_DELAY_SECONDS', env['WORKER_RETRY_NEXT_DELAY_SECONDS'], DEFAULT_WORKER_RETRY_NEXT_DELAY_SECONDS, 1, 86_400),
+      windowSeconds: bounded('WORKER_RECOVERY_WINDOW_SECONDS', env['WORKER_RECOVERY_WINDOW_SECONDS'], DEFAULT_WORKER_RECOVERY_WINDOW_SECONDS, 60, 604_800),
+    },
   };
 }

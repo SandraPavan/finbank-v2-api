@@ -44,6 +44,7 @@ const AFTER = [
   '20261216000000_pix_automatic_occurrence',
   '20261217000000_pix_automatic_processing',
   '20261218000000_pix_automatic_execution',
+  '20261219000000_pix_automatic_recovery',
 ];
 
 const WS = '11111111-1111-4111-8111-111111111111';

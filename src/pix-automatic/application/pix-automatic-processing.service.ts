@@ -17,6 +17,8 @@ export interface ClaimRequest {
   readonly workerId: string;
   readonly batch: number;
   readonly leaseSeconds: number;
+  /** Janela de recuperação (D57): série com a primeira falha mais antiga que isso é suspensa antes de reivindicar. */
+  readonly windowSeconds: number;
 }
 
 /** Porta do worker. Cada método é uma transação própria, com o workspace reconferido nela. */
@@ -25,7 +27,11 @@ export interface PixAutomaticProcessingStore {
   activeWorkspaces(): Promise<readonly string[]>;
   /** Gera e atualiza a elegibilidade pela data vigente (mesma função da varredura) e registra o último ciclo. */
   syncWorkspace(workspaceId: string, correlationId: string): Promise<SyncCounts | WorkspaceSkip>;
-  /** Reivindica até `batch` ocorrências DUE livres, com lease pelo tempo real do banco; nada se pausado ou arquivado. */
+  /**
+   * Reivindica até `batch` ocorrências DUE livres, com lease pelo tempo real do banco; nada se pausado ou arquivado.
+   * Desde a DEV-058, suspende antes as séries com a janela vencida e não reivindica suspensas nem as que aguardam a
+   * próxima tentativa.
+   */
   claim(workspaceId: string, request: ClaimRequest, correlationId: string): Promise<readonly Claim[] | WorkspaceSkip>;
   /** Liberação pela reivindicação vigente (mesmo token); false se o token não é mais o vigente ou já foi liberada. */
   release(claim: Claim): Promise<boolean>;
@@ -38,8 +44,9 @@ export interface PixAutomaticProcessingStore {
 /**
  * Resultado de uma reivindicação entregue ao executor (DEV-057): paga, rejeitada (terminal), em espera pelo bloqueio de
  * integridade (continua DUE), não mais DUE (cancelada ou retrocesso) ou com a reivindicação já não vigente (fencing).
+ * Desde a DEV-058, falha técnica registrada: nova tentativa agendada ou ocorrência suspensa até o facilitador (D56).
  */
-export const EXECUTION_OUTCOMES = ['COMPLETED', 'REJECTED', 'HELD', 'NOT_DUE', 'STALE'] as const;
+export const EXECUTION_OUTCOMES = ['COMPLETED', 'REJECTED', 'HELD', 'NOT_DUE', 'STALE', 'RETRY_SCHEDULED', 'SUSPENDED'] as const;
 export type ExecutionOutcome = (typeof EXECUTION_OUTCOMES)[number];
 
 /** Quem conclui uma reivindicação: a transação de compromisso, pelo PaymentExecution (D51). */
@@ -100,14 +107,14 @@ export class PixAutomaticProcessingService {
       if (typeof claims === 'string') {
         return { workspaceId, result: claims };
       }
-      const outcomes: Record<ExecutionOutcome, number> = { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0 };
+      const outcomes: Record<ExecutionOutcome, number> = { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0 };
       let failed = 0;
       for (const claim of claims) {
         try {
           outcomes[await this.executor.execute(claim, correlationId)] += 1;
         } catch {
-          // Falha técnica numa ocorrência: a transação foi desfeita e ela continua DUE; o lease vence e outra tentativa
-          // a pega. As demais seguem.
+          // Falha que nem o registro da falha técnica conseguiu gravar: a transação foi desfeita e ela continua DUE; o
+          // lease vence e outra tentativa a pega. As demais seguem.
           failed += 1;
         }
       }

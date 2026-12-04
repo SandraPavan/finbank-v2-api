@@ -19,9 +19,10 @@ import { type AuthHarness, authHarness } from '../authentication/support.js';
 import { integrityOn, JUSTIFICATION } from '../reconciliation/support.js';
 import { authorizationKit, formattedCpf, type Scenario } from './support.js';
 
-const request = (workerId: string, change: Partial<ClaimRequest> = {}): ClaimRequest => ({ workerId, batch: 50, leaseSeconds: 60, ...change });
+const request = (workerId: string, change: Partial<ClaimRequest> = {}): ClaimRequest => ({ workerId, batch: 50, leaseSeconds: 60, windowSeconds: 86_400, ...change });
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const REASON = 'Bloqueio para a atividade da turma';
+const POLICY = { attempts: 3, firstDelaySeconds: 60, nextDelaySeconds: 300, windowSeconds: 86_400 };
 
 describe('execução recorrente do PIX Automático (PostgreSQL real)', () => {
   let h: AuthHarness;
@@ -91,8 +92,8 @@ describe('execução recorrente do PIX Automático (PostgreSQL real)', () => {
     kit = authorizationKit(h, () => server);
     storeA = new PrismaPixAutomaticProcessingStore(h.app.client);
     storeB = new PrismaPixAutomaticProcessingStore(other.client);
-    executorA = new PrismaPixAutomaticExecutor(h.app.client);
-    executorB = new PrismaPixAutomaticExecutor(other.client);
+    executorA = new PrismaPixAutomaticExecutor(h.app.client, POLICY);
+    executorB = new PrismaPixAutomaticExecutor(other.client, POLICY);
   });
 
   beforeEach(async () => {
@@ -115,7 +116,7 @@ describe('execução recorrente do PIX Automático (PostgreSQL real)', () => {
       const id = await approved();
       await clock('2027-02-05');
       const committedRevision = await revision();
-      expect(await outcomesOf('corr-exec-paga-01')).toEqual({ COMPLETED: 1, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, failed: 0 });
+      expect(await outcomesOf('corr-exec-paga-01')).toEqual({ COMPLETED: 1, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0, failed: 0 });
       const [paid] = await occurrences();
       expect(paid).toMatchObject({ status: 'COMPLETED', statusChangedBy: 'SYSTEM', rejectionReason: null, resultClockRevision: committedRevision, amountCents: 1000n });
       const [operation] = await transfers();

@@ -96,6 +96,10 @@ O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as tr
 | `WORKER_LEASE_SECONDS` | `60` | Inteiro de 1 a 600: duração da reivindicação de uma ocorrência, pelo tempo real do banco |
 | `WORKER_CLAIM_BATCH` | `50` | Inteiro de 1 a 500: ocorrências reivindicadas por workspace a cada ciclo |
 | `WORKER_WAKE_POLL_MS` | `1000` | Inteiro de 100 a 10000: intervalo da consulta aos pedidos de ciclo imediato da varredura |
+| `WORKER_RETRY_ATTEMPTS` | `3` | Inteiro de 1 a 10: tentativas técnicas de uma série antes da suspensão |
+| `WORKER_RETRY_FIRST_DELAY_SECONDS` | `60` | Inteiro de 1 a 3600: espera depois da primeira falha técnica, pelo tempo real do banco |
+| `WORKER_RETRY_NEXT_DELAY_SECONDS` | `300` | Inteiro de 1 a 86400: espera depois da segunda falha e das seguintes |
+| `WORKER_RECOVERY_WINDOW_SECONDS` | `86400` | Inteiro de 60 a 604800: janela de recuperação, contada da primeira falha da série |
 
 ## Logs estruturados (DEV-046)
 
@@ -639,6 +643,18 @@ O worker paga cada ocorrência `DUE` reivindicada numa única transação de com
 Cliente 403, facilitador sem vínculo 404, sem sessão 401; corpo diferente de vazio ou `{}`, ou parâmetros de consulta, 400. Não há rota para forçar processamento. Auditoria `PIX_AUTOMATIC_SCHEDULER_PAUSE` e `_RESUME` (recurso `WORKSPACE`), só quando o estado muda.
 
 - **Banco (`20261217000000_pix_automatic_processing`):** `pix_automatic_claim` com gatilho de ciclo de vida (token 1 só para ocorrência `DUE`; nova reivindicação só com a anterior liberada ou o lease vencido e com token maior; mesmo token só libera uma vez ou renova o lease vigente; ocorrência e workspace imutáveis; sem remoção). Revisões da pausa e pedidos de ciclo são só de inserção (o pedido é marcado consumido uma vez); `pix_automatic_workspace_cycle` guarda o último ciclo por turma. Correlação no formato da auditoria. A execução só tem as colunas usadas; identificadores e instantes vêm do banco.
+
+## Recuperação do PIX Automático (DEV-058)
+
+Falha técnica na transação de compromisso (banco indisponível, contenção, tempo esgotado, estado incoerente) nunca é resultado financeiro: a transação é desfeita, a ocorrência continua `DUE`, nada é debitado e a falha é registrada numa transação própria, só pela reivindicação vigente.
+
+- **Classes (neutras, pela marca técnica, sem mensagem):** transitórias `DATABASE_UNAVAILABLE`, `CONTENTION` (inclui a espera por trava esgotada, `lock_timeout` de 5 s na transação de compromisso) e `TIMEOUT`; permanentes `INCONSISTENT_STATE`, `CONSTRAINT_VIOLATION` e `UNKNOWN` (na dúvida, não repetir sozinho).
+- **Série de tentativas:** transitória é tentada de novo depois de `WORKER_RETRY_FIRST_DELAY_SECONDS` e, depois, de `WORKER_RETRY_NEXT_DELAY_SECONDS`, pelo tempo real do banco; antes disso nenhum worker a reivindica, nem pela varredura. Na última tentativa (`WORKER_RETRY_ATTEMPTS`), com falha permanente ou com a janela vencida (`WORKER_RECOVERY_WINDOW_SECONDS`, contada da primeira falha, D57), a ocorrência fica **suspensa** até o facilitador (D56): continua `DUE`, não é reivindicada e nunca vira `REJECTED`. A janela também é conferida na seleção, inclusive depois de uma pausa (o tempo pausado conta). Ocorrência nunca tentada é sempre processada. Pagamento, rejeição, bloqueio de integridade e ocorrência que deixou de ser `DUE` encerram a série; rejeição e bloqueio não contam como tentativa.
+- **Mesma identidade:** toda tentativa usa a mesma chave de operação derivada da ocorrência. Antes do núcleo, a transação confere que não existe operação com essa chave; se existir para uma ocorrência ainda `DUE`, é estado incoerente: suspensão permanente, sem chamar o núcleo.
+- **Nova série:** `POST /api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences/{occurrenceId}/retry`, corpo vazio ou `{}`, só o facilitador vinculado e só para ocorrência suspensa `SCHEDULED` ou `DUE`; zera a contagem, soma um à série e pede ciclo imediato. Não força pagamento: a tentativa seguinte passa por todas as regras. Respostas: 200 com a ocorrência; cliente 403; sem vínculo ou ocorrência inexistente 404; não suspensa ou terminal 409 `INVALID_STATE_TRANSITION`; turma arquivada 409 `WORKSPACE_ARCHIVED`. Auditoria `PIX_AUTOMATIC_OCCURRENCE_RETRY` (ator `IDENTITY`); a suspensão gera `PIX_AUTOMATIC_OCCURRENCE_SUSPEND` (ator `SYSTEM`, correlação do ciclo). Span `pix.automatic.occurrence.retry`.
+- **Regras sobre a suspensa (D60):** cancelamento encerra normalmente; ajuste de valor é aceito; retrocesso do relógio devolve a `SCHEDULED` sem tirar a suspensão, que só o facilitador levanta.
+- **Consultas (D59):** a listagem do facilitador ganha `recovery` (série, tentativas, classe da última falha, instantes, próxima tentativa, suspensão e motivo `EXHAUSTED`/`PERMANENT`/`WINDOW`; `null` se nunca falhou). As partes não veem nada novo.
+- **Banco (`20261219000000_pix_automatic_recovery`):** `pix_automatic_retry`, uma linha por ocorrência, com forma por CHECK e gatilho de ciclo de vida: começa na primeira falha de ocorrência `DUE`; falha soma um; encerramento zera; suspensão só pela janela sem outra mudança; série suspensa só muda por nova série; instantes pelo banco; próxima tentativa sempre no futuro; ocorrência e workspace imutáveis; sem remoção nem `TRUNCATE`. O usuário de execução tem `INSERT` e `UPDATE` só nas colunas usadas.
 
 ## Relógio simulado (DEV-025)
 

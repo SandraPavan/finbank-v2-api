@@ -117,7 +117,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
           return [{ path: `${base}/${path}`, policy }];
         }),
       );
-      expect(routes).toHaveLength(68);
+      expect(routes).toHaveLength(69);
       for (const { path, policy } of routes) {
         expect(policy, path).toBeDefined();
         expect(policy?.kind === 'PROFILE' && policy.workspace, path).toBe(path.includes(':workspaceId'));
@@ -322,6 +322,8 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
       'get /api/v1/facilitator/workspaces/{workspaceId}/clock': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'patch /api/v1/facilitator/workspaces/{workspaceId}/clock': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      // Ocorrência inexistente: o cliente é recusado antes (403); facilitador vinculado ou não, 404 sem distinguir (DEV-058).
+      'post /api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences/{occurrenceId}/retry': { a: [403, 403], b: [403, 403], fa: [404, 404], fab: [404, 404] },
       'post /api/v1/facilitator/workspaces/{workspaceId}/scheduler/rescan': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/scheduler': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'post /api/v1/facilitator/workspaces/{workspaceId}/scheduler/pause': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
@@ -408,7 +410,8 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
             .replace('{workspaceId}', target.workspaceId ?? '')
             .replace('{customerId}', target.id)
             .replace('{requestId}', requestId)
-            .replace('{runId}', runId);
+            .replace('{runId}', runId)
+            .replace('{occurrenceId}', '00000000-0000-4000-8000-000000000058');
           const seen = method === 'patch' ? await browser.api('GET', url) : undefined;
           const base = typeof seen?.body['revision'] === 'number' ? seen.body['revision'] : 0;
           const change = path.includes('clock')

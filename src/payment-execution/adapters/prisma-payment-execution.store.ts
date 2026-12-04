@@ -261,6 +261,16 @@ export async function transferWithin(tx: Tx, raw: unknown): Promise<ExecutionRes
   });
 }
 
+/**
+ * Consulta, na transação de quem chama, se já existe operação com a chave no workspace (DEV-058): conferência do
+ * resultado antes de retomar uma execução, sem movimentar nem registrar nada.
+ */
+export async function operationExistsWithin(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, workspaceId: string, operationKey: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<unknown[]>`
+    SELECT 1 AS "found" FROM "payment_operation" WHERE "workspace_id" = ${workspaceId}::uuid AND "operation_key" = ${operationKey}`;
+  return rows.length > 0;
+}
+
 /** Adaptador PostgreSQL/Prisma do PaymentExecution. */
 export class PrismaPaymentExecutionStore implements PaymentExecutionStore {
   constructor(private readonly client: PrismaClient) {}

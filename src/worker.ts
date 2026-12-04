@@ -26,10 +26,11 @@ async function start(): Promise<void> {
     const store = new PrismaPixAutomaticProcessingStore(prisma.client);
     // Identidade opaca por processo: sem host, usuário ou caminho.
     const workerId = `w-${randomBytes(8).toString('hex')}`;
-    const service = new PixAutomaticProcessingService(store, new PrismaPixAutomaticExecutor(prisma.client), {
+    const service = new PixAutomaticProcessingService(store, new PrismaPixAutomaticExecutor(prisma.client, config.recovery), {
       workerId,
       batch: config.claimBatch,
       leaseSeconds: config.leaseSeconds,
+      windowSeconds: config.recovery.windowSeconds,
     });
     await runWorker(service, { cycleMs: config.cycleSeconds * 1_000, wakePollMs: config.wakePollMs, log, heartbeat: heartbeatWriter() }, stop.signal);
   } finally {

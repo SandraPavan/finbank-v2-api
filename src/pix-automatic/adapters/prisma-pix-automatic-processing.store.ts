@@ -59,6 +59,37 @@ async function processableIn(tx: Tx, workspaceId: string): Promise<'OK' | Worksp
   return (await pauseIn(tx, workspaceId)).paused ? 'PAUSED' : 'OK';
 }
 
+/**
+ * Janela de recuperação vencida (D57): suspende as séries de ocorrências DUE cuja primeira falha é mais antiga que a
+ * janela, sem reivindicação vigente (a tentativa em curso decide sozinha). Ordem de travas: ocorrência, depois a série,
+ * como no registro da falha e na nova série. Auditoria pelo sistema, com a correlação do ciclo.
+ */
+async function suspendExpiredWindows(tx: Tx, workspaceId: string, windowSeconds: number, correlationId: string): Promise<void> {
+  const expired = await tx.$queryRaw<{ id: string }[]>`
+    SELECT o."id"::text AS "id" FROM "pix_automatic_occurrence" o
+      JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id"
+      LEFT JOIN "pix_automatic_claim" c ON c."occurrence_id" = o."id"
+     WHERE o."workspace_id" = ${workspaceId}::uuid AND o."status" = 'DUE'
+       AND r."suspended_at" IS NULL AND r."attempts" > 0
+       AND r."first_failure_at" + make_interval(secs => ${windowSeconds}::int) <= clock_timestamp()
+       AND (c."occurrence_id" IS NULL OR c."released_at" IS NOT NULL OR c."lease_expires_at" <= clock_timestamp())
+       FOR UPDATE OF o SKIP LOCKED`;
+  for (const { id } of expired) {
+    await tx.$executeRaw`
+      UPDATE "pix_automatic_retry" SET "suspended_at" = clock_timestamp(), "suspension_reason" = 'WINDOW', "next_attempt_at" = NULL
+       WHERE "occurrence_id" = ${id}::uuid AND "workspace_id" = ${workspaceId}::uuid`;
+    await insertAudit(tx, {
+      actor: { type: 'SYSTEM' },
+      workspaceId,
+      operation: 'PIX_AUTOMATIC_OCCURRENCE_SUSPEND',
+      resource: 'PIX_AUTOMATIC_OCCURRENCE',
+      resourceId: id,
+      changed: true,
+      correlationId,
+    });
+  }
+}
+
 export class PrismaPixAutomaticProcessingStore implements PixAutomaticProcessingStore, PixAutomaticSchedulerStore {
   constructor(private readonly client: PrismaClient) {}
 
@@ -115,11 +146,16 @@ export class PrismaPixAutomaticProcessingStore implements PixAutomaticProcessing
           }
           await lockClockShared(tx, workspaceId);
           const { revision } = await todayIn(tx, workspaceId);
+          await suspendExpiredWindows(tx, workspaceId, request.windowSeconds, correlationId);
+          // Livres (sem reivindicação vigente) e fora da série técnica: sem série, ou nem suspensa nem aguardando o
+          // intervalo da próxima tentativa (DEV-058).
           const available = await tx.$queryRaw<{ id: string }[]>`
             SELECT o."id"::text AS "id" FROM "pix_automatic_occurrence" o
               LEFT JOIN "pix_automatic_claim" c ON c."occurrence_id" = o."id"
+              LEFT JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id"
              WHERE o."workspace_id" = ${workspaceId}::uuid AND o."status" = 'DUE'
                AND (c."occurrence_id" IS NULL OR c."released_at" IS NOT NULL OR c."lease_expires_at" <= clock_timestamp())
+               AND (r."occurrence_id" IS NULL OR (r."suspended_at" IS NULL AND (r."next_attempt_at" IS NULL OR r."next_attempt_at" <= clock_timestamp())))
              ORDER BY o."due_date", o."id"
              LIMIT ${request.batch}
                FOR UPDATE OF o SKIP LOCKED`;

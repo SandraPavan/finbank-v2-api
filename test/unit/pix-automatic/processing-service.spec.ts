@@ -20,7 +20,7 @@ import { type Claim, isWorkerId, pauseChange, type WorkspaceSkip } from '../../.
 const WS_A = '44444444-4444-4444-8444-444444444444';
 const WS_B = '55555555-5555-4555-8555-555555555555';
 const WS_C = '66666666-6666-4666-8666-666666666666';
-const REQUEST: ClaimRequest = { workerId: 'w-0123456789abcdef', batch: 10, leaseSeconds: 60 };
+const REQUEST: ClaimRequest = { workerId: 'w-0123456789abcdef', batch: 10, leaseSeconds: 60, windowSeconds: 86_400 };
 const COUNTS: SyncCounts = { generated: 1, due: 2, scheduled: 0 };
 
 const claimOf = (workspaceId: string, n: number): Claim => ({ occurrenceId: `occ-${workspaceId}-${String(n)}`, workspaceId, fencingToken: BigInt(n), clockRevision: 3 });
@@ -68,7 +68,7 @@ const releasing = (store: PixAutomaticProcessingStore, seen: string[] = []): Cla
   },
 });
 const service = (f: Fake, executor: ClaimExecutor = releasing(f.store)) => new PixAutomaticProcessingService(f.store, executor, REQUEST);
-const outcomes = (change: Partial<Record<ExecutionOutcome, number>> = {}) => ({ COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, ...change });
+const outcomes = (change: Partial<Record<ExecutionOutcome, number>> = {}) => ({ COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0, ...change });
 
 describe('domínio do processamento', () => {
   it('identidade do worker: 8 a 64 caracteres seguros', () => {

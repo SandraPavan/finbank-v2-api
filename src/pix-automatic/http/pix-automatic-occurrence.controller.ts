@@ -6,7 +6,14 @@ import { CustomerAccess, FacilitatorWorkspaceAccess, WORKSPACE_PARAM } from '../
 import type { HttpRequest } from '../../http/http-types.js';
 import { correlationIdOf } from '../../http/problem.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
-import { type OccurrencePage, type OccurrenceView, PixAutomaticOccurrenceService, type SyncCounts } from '../application/pix-automatic-occurrence.service.js';
+import {
+  type FacilitatorOccurrencePage,
+  type FacilitatorOccurrenceView,
+  type OccurrencePage,
+  type OccurrenceView,
+  PixAutomaticOccurrenceService,
+  type SyncCounts,
+} from '../application/pix-automatic-occurrence.service.js';
 import { PixAutomaticSchedulerService, type ProcessingStateView } from '../application/pix-automatic-processing.service.js';
 import { InvalidAuthorizationRequestError } from '../domain/authorization.js';
 import { PixAutomaticProblemFilter } from './pix-automatic-authorization.controller.js';
@@ -56,8 +63,9 @@ function requireEmpty(body: unknown, query: Record<string, unknown>): void {
 
 /**
  * Ocorrências do workspace pelo facilitador vinculado (baseline 04 §18): consulta, varredura que gera as competências,
- * atualiza a elegibilidade agora e pede um ciclo imediato ao worker (D50), e estado, pausa e retomada do processamento
- * da turma (D49). Não há rota para processar ou forçar pagamento.
+ * atualiza a elegibilidade agora e pede um ciclo imediato ao worker (D50), estado, pausa e retomada do processamento
+ * da turma (D49) e, desde a DEV-058, a série técnica de cada ocorrência e a nova série de uma suspensa (D56). Não há rota
+ * para processar ou forçar pagamento.
  */
 @Controller(`api/v1/facilitator/workspaces/:${WORKSPACE_PARAM}`)
 @FacilitatorWorkspaceAccess()
@@ -69,8 +77,27 @@ export class FacilitatorPixAutomaticController {
   ) {}
 
   @Get('pix/automatic/occurrences')
-  list(@CurrentWorkspace() access: WorkspaceAccess, @Query() query: Record<string, unknown>): Promise<OccurrencePage> {
+  list(@CurrentWorkspace() access: WorkspaceAccess, @Query() query: Record<string, unknown>): Promise<FacilitatorOccurrencePage> {
     return this.occurrences.listForWorkspace(access, query);
+  }
+
+  /**
+   * Nova série de tentativas para uma ocorrência suspensa por falha técnica (D56). Não força pagamento: a tentativa
+   * seguinte passa por todas as regras e pode pagar, rejeitar, esperar ou falhar de novo.
+   */
+  @Post(`pix/automatic/occurrences/:${OCCURRENCE_PARAM}/retry`)
+  @HttpCode(200)
+  async retry(
+    @CurrentWorkspace() access: WorkspaceAccess,
+    @Param(OCCURRENCE_PARAM) id: string,
+    @Body() body: unknown,
+    @Query() query: Record<string, unknown>,
+    @Req() request: HttpRequest,
+  ): Promise<FacilitatorOccurrenceView> {
+    requireEmpty(body, query);
+    const occurrence = await this.occurrences.retry(access, id, correlationIdOf(request));
+    noteOutcome(request, { result: 'CHANGED', operationId: occurrence.occurrenceId });
+    return occurrence;
   }
 
   @Post('scheduler/rescan')

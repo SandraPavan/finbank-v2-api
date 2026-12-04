@@ -9,6 +9,15 @@ describe('loadWorkerConfig', () => {
   it('usa os valores iniciais (ciclo de 30 s, lease de 60 s, lote de 50, sondagem de 1 s)', () => {
     const config = loadWorkerConfig({ DATABASE_URL: VALID_DB });
     expect(config).toMatchObject({ cycleSeconds: 30, leaseSeconds: 60, claimBatch: 50, wakePollMs: 1_000, environment: 'SHARED', logLevel: 'info' });
+    // Recuperação (DEV-058, D58): 3 tentativas, 60 s, 300 s e janela de 24 h.
+    expect(config.recovery).toEqual({ attempts: 3, firstDelaySeconds: 60, nextDelaySeconds: 300, windowSeconds: 86_400 });
+  });
+
+  it('aceita os limites da recuperação', () => {
+    expect(loadWorkerConfig({ DATABASE_URL: VALID_DB, WORKER_RETRY_ATTEMPTS: '1', WORKER_RETRY_FIRST_DELAY_SECONDS: '1', WORKER_RETRY_NEXT_DELAY_SECONDS: '1', WORKER_RECOVERY_WINDOW_SECONDS: '60' }).recovery)
+      .toEqual({ attempts: 1, firstDelaySeconds: 1, nextDelaySeconds: 1, windowSeconds: 60 });
+    expect(loadWorkerConfig({ DATABASE_URL: VALID_DB, WORKER_RETRY_ATTEMPTS: '10', WORKER_RETRY_FIRST_DELAY_SECONDS: '3600', WORKER_RETRY_NEXT_DELAY_SECONDS: '86400', WORKER_RECOVERY_WINDOW_SECONDS: '604800' }).recovery)
+      .toEqual({ attempts: 10, firstDelaySeconds: 3_600, nextDelaySeconds: 86_400, windowSeconds: 604_800 });
   });
 
   it('aceita os limites de cada variável', () => {
@@ -23,6 +32,10 @@ describe('loadWorkerConfig', () => {
     ['WORKER_LEASE_SECONDS', '0'], ['WORKER_LEASE_SECONDS', '601'], ['WORKER_LEASE_SECONDS', '-1'],
     ['WORKER_CLAIM_BATCH', '0'], ['WORKER_CLAIM_BATCH', '501'], ['WORKER_CLAIM_BATCH', 'abc'],
     ['WORKER_WAKE_POLL_MS', '99'], ['WORKER_WAKE_POLL_MS', '10001'], ['WORKER_WAKE_POLL_MS', ''],
+    ['WORKER_RETRY_ATTEMPTS', '0'], ['WORKER_RETRY_ATTEMPTS', '11'],
+    ['WORKER_RETRY_FIRST_DELAY_SECONDS', '0'], ['WORKER_RETRY_FIRST_DELAY_SECONDS', '3601'],
+    ['WORKER_RETRY_NEXT_DELAY_SECONDS', '0'], ['WORKER_RETRY_NEXT_DELAY_SECONDS', '86401'],
+    ['WORKER_RECOVERY_WINDOW_SECONDS', '59'], ['WORKER_RECOVERY_WINDOW_SECONDS', '604801'], ['WORKER_RECOVERY_WINDOW_SECONDS', '1e5'],
   ])('recusa %s=%j sem ecoar o valor', (name, value) => {
     let error: unknown;
     try {

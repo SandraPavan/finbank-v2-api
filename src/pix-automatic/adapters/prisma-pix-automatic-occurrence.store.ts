@@ -10,11 +10,15 @@ import type {
   AdjustResult,
   PixAutomaticOccurrenceStore,
   RescanResult,
+  RetryResult,
   StoredOccurrence,
+  StoredRecovery,
+  StoredWorkspaceOccurrence,
   SyncCounts,
 } from '../application/pix-automatic-occurrence.service.js';
 import { AUTHORIZATION_ACTORS, type AuthorizationRole } from '../domain/authorization.js';
 import { EXECUTION_REJECTIONS } from '../domain/execution.js';
+import { FAILURE_CLASSES, SUSPENSION_REASONS } from '../domain/recovery.js';
 import {
   type Adjustment,
   type AdjustSnapshot,
@@ -51,6 +55,46 @@ const COLUMNS = Prisma.sql`
   to_char(o."due_date", 'YYYY-MM-DD') AS "dueDate", o."amount_cents" AS "amountCents", o."status"::text AS "status",
   o."status_changed_by"::text AS "statusChangedBy", o."created_at" AS "createdAt", o."status_changed_at" AS "statusChangedAt",
   o."amount_changed_at" AS "amountChangedAt", o."operation_id"::text AS "operationId", o."rejection_reason"::text AS "rejectionReason"`;
+
+interface RecoveryRow {
+  series: number | null;
+  attempts: number | null;
+  lastFailureClass: string | null;
+  lastFailureAt: Date | null;
+  nextAttemptAt: Date | null;
+  suspendedAt: Date | null;
+  suspensionReason: string | null;
+}
+
+/** Série técnica junto da ocorrência, para o facilitador (DEV-058). */
+const RECOVERY_COLUMNS = Prisma.sql`
+  r."series" AS "series", r."attempts" AS "attempts", r."last_failure_class"::text AS "lastFailureClass",
+  r."last_failure_at" AS "lastFailureAt", r."next_attempt_at" AS "nextAttemptAt", r."suspended_at" AS "suspendedAt",
+  r."suspension_reason"::text AS "suspensionReason"`;
+
+function toRecovery(row: RecoveryRow): StoredRecovery | null {
+  if (row.series === null) {
+    return null;
+  }
+  const lastFailureClass = FAILURE_CLASSES.find((known) => known === row.lastFailureClass);
+  const suspensionReason = row.suspensionReason === null ? null : SUSPENSION_REASONS.find((known) => known === row.suspensionReason);
+  if (row.attempts === null || row.lastFailureAt === null || lastFailureClass === undefined || suspensionReason === undefined) {
+    throw new IdentityError('ACCESS_CHECK_FAILED');
+  }
+  return Object.freeze({
+    series: row.series,
+    attempts: row.attempts,
+    lastFailureClass,
+    lastFailureAt: row.lastFailureAt,
+    nextAttemptAt: row.nextAttemptAt,
+    suspendedAt: row.suspendedAt,
+    suspensionReason,
+  });
+}
+
+function toWorkspaceOccurrence(row: OccurrenceRow & RecoveryRow): StoredWorkspaceOccurrence {
+  return Object.freeze({ ...toOccurrence(row), recovery: toRecovery(row) });
+}
 
 function toOccurrence(row: OccurrenceRow): StoredOccurrence {
   const status = OCCURRENCE_STATUSES.find((known) => known === row.status);
@@ -197,13 +241,22 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
     });
   }
 
-  listForWorkspace(workspaceId: string, status: OccurrenceStatus | null, limit: number, after: OccurrencePosition | null): Promise<readonly StoredOccurrence[]> {
+  listForWorkspace(workspaceId: string, status: OccurrenceStatus | null, limit: number, after: OccurrencePosition | null): Promise<readonly StoredWorkspaceOccurrence[]> {
     return this.guard(async () => {
-      const rows = await this.client.$queryRaw<OccurrenceRow[]>`
-        SELECT ${COLUMNS} FROM "pix_automatic_occurrence" o
+      const rows = await this.client.$queryRaw<(OccurrenceRow & RecoveryRow)[]>`
+        SELECT ${COLUMNS}, ${RECOVERY_COLUMNS} FROM "pix_automatic_occurrence" o
+          LEFT JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id" AND r."workspace_id" = o."workspace_id"
          WHERE o."workspace_id" = ${workspaceId}::uuid ${byStatus(status)} ${continuation(after)}
          ORDER BY o."due_date" DESC, o."id" DESC LIMIT ${limit}`;
-      return rows.map(toOccurrence);
+      return rows.map(toWorkspaceOccurrence);
+    });
+  }
+
+  retry(access: WorkspaceAccess, occurrenceId: string, correlationId: string): Promise<RetryResult> {
+    return inSpan('pix.automatic.occurrence.retry', async () => {
+      const result = await this.retryIn(access, occurrenceId, correlationId);
+      markOutcome(result.kind === 'RECORDED' ? { result: 'CHANGED', operationId: occurrenceId } : { result: result.kind });
+      return result;
     });
   }
 
@@ -299,6 +352,54 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
         // D50: o worker processa a turma no próximo ciclo imediato, com a mesma correlação.
         await requestCycleWithin(tx, access.workspaceId, correlationId);
         return { kind: 'DONE', counts };
+      }, TRANSACTION),
+    );
+  }
+
+  private retryIn(access: WorkspaceAccess, occurrenceId: string, correlationId: string): Promise<RetryResult> {
+    return this.guard(() =>
+      this.client.$transaction(async (tx): Promise<RetryResult> => {
+        const allowed = await facilitatorIn(tx, access);
+        if (allowed !== 'OK') {
+          return { kind: allowed };
+        }
+        // Ordem de travas do registro da falha: ocorrência, depois a série.
+        const [occurrence] = await tx.$queryRaw<{ status: string }[]>`
+          SELECT "status"::text AS "status" FROM "pix_automatic_occurrence"
+           WHERE "id" = ${occurrenceId}::uuid AND "workspace_id" = ${access.workspaceId}::uuid FOR UPDATE`;
+        if (occurrence === undefined) {
+          return { kind: 'NOT_FOUND' };
+        }
+        const [series] = await tx.$queryRaw<{ suspended: boolean }[]>`
+          SELECT "suspended_at" IS NOT NULL AS "suspended" FROM "pix_automatic_retry"
+           WHERE "occurrence_id" = ${occurrenceId}::uuid AND "workspace_id" = ${access.workspaceId}::uuid FOR UPDATE`;
+        if (series?.suspended !== true || !['SCHEDULED', 'DUE'].includes(occurrence.status)) {
+          return { kind: 'NOT_SUSPENDED' };
+        }
+        await tx.$executeRaw`
+          UPDATE "pix_automatic_retry"
+             SET "series" = "series" + 1, "attempts" = 0, "first_failure_at" = NULL, "next_attempt_at" = NULL,
+                 "suspended_at" = NULL, "suspension_reason" = NULL
+           WHERE "occurrence_id" = ${occurrenceId}::uuid AND "workspace_id" = ${access.workspaceId}::uuid`;
+        await insertAudit(tx, {
+          actor: { type: 'IDENTITY', identityId: access.identityId, profile: access.role },
+          workspaceId: access.workspaceId,
+          operation: 'PIX_AUTOMATIC_OCCURRENCE_RETRY',
+          resource: 'PIX_AUTOMATIC_OCCURRENCE',
+          resourceId: occurrenceId,
+          changed: true,
+          correlationId,
+        });
+        // O worker tenta no próximo ciclo imediato, pela transação de compromisso normal, com esta correlação.
+        await requestCycleWithin(tx, access.workspaceId, correlationId);
+        const [row] = await tx.$queryRaw<(OccurrenceRow & RecoveryRow)[]>`
+          SELECT ${COLUMNS}, ${RECOVERY_COLUMNS} FROM "pix_automatic_occurrence" o
+            LEFT JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id" AND r."workspace_id" = o."workspace_id"
+           WHERE o."id" = ${occurrenceId}::uuid AND o."workspace_id" = ${access.workspaceId}::uuid`;
+        if (row === undefined) {
+          throw new IdentityError('ACCESS_CHECK_FAILED');
+        }
+        return { kind: 'RECORDED', occurrence: toWorkspaceOccurrence(row) };
       }, TRANSACTION),
     );
   }

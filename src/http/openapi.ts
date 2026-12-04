@@ -13,6 +13,7 @@ import {
 } from '../pix-automatic/domain/authorization.js';
 import { EXECUTION_REJECTIONS } from '../pix-automatic/domain/execution.js';
 import { OCCURRENCE_STATUSES } from '../pix-automatic/domain/occurrence.js';
+import { FAILURE_CLASSES, SUSPENSION_REASONS } from '../pix-automatic/domain/recovery.js';
 import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
@@ -235,6 +236,22 @@ const DIVERGENCE = {
     },
   ],
 };
+const PIX_AUTOMATIC_OCCURRENCE_FIELDS = {
+  occurrenceId: { type: 'string', format: 'uuid' },
+  authorizationId: { type: 'string', format: 'uuid' },
+  competence: { type: 'string', pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'Mês de referência (YYYY-MM); uma única ocorrência por competência' },
+  dueDate: { ...BUSINESS_DATE, description: 'Dia original de vencimento, ou o último dia do mês sem esse dia' },
+  amount: MONEY,
+  currency: { type: 'string', enum: ['BRL'] },
+  status: { type: 'string', enum: [...OCCURRENCE_STATUSES], description: 'SCHEDULED antes do vencimento, DUE a partir dele pela data simulada; CANCELLED com a autorização; COMPLETED paga e REJECTED recusada pelo processamento, ambos terminais' },
+  statusChangedBy: { type: ['string', 'null'], enum: [...AUTHORIZATION_ACTORS, null], description: 'SYSTEM na mudança de elegibilidade; a parte que cancelou a autorização; null desde a geração' },
+  createdAt: { type: 'string', format: 'date-time' },
+  statusChangedAt: { type: ['string', 'null'], format: 'date-time' },
+  amountChangedAt: { type: ['string', 'null'], format: 'date-time' },
+  operationId: { type: ['string', 'null'], format: 'uuid', description: 'Operação financeira que pagou a ocorrência (COMPLETED); aparece nos extratos das duas contas como transferência' },
+  rejectionReason: { type: ['string', 'null'], enum: [...EXECUTION_REJECTIONS, null], description: 'Motivo da rejeição (REJECTED); não há nova tentativa' },
+};
+
 const ACCOUNT_STATE_FIELDS = {
   workspaceId: { type: 'string', format: 'uuid' },
   customerId: { type: 'string', format: 'uuid' },
@@ -933,8 +950,21 @@ export const OPENAPI_DOCUMENT = {
           { $ref: '#/components/parameters/OccurrenceStatusFilter' },
         ],
         responses: {
-          200: { description: 'Página de ocorrências', headers: CORRELATION, content: json('PixAutomaticOccurrencePage') },
+          200: { description: 'Página de ocorrências com a série de tentativas técnicas', headers: CORRELATION, content: json('PixAutomaticFacilitatorOccurrencePage') },
           ...problems(...COMMON, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/v1/facilitator/workspaces/{workspaceId}/pix/automatic/occurrences/{occurrenceId}/retry': {
+      post: {
+        operationId: 'retryPixAutomaticOccurrence',
+        summary: 'Nova série de tentativas para uma ocorrência suspensa por falha técnica e pedido de ciclo imediato ao worker; não força pagamento: a tentativa segue todas as regras; não movimenta saldo',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, { $ref: '#/components/parameters/OccurrenceId' }, ...CSRF_PARAMETER],
+        requestBody: { required: false, content: json('PixAutomaticNoData') },
+        responses: {
+          200: { description: 'Ocorrência com a nova série', headers: CORRELATION, content: json('PixAutomaticFacilitatorOccurrence') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'INVALID_STATE_TRANSITION'),
         },
       },
     },
@@ -1405,20 +1435,27 @@ export const OPENAPI_DOCUMENT = {
       PixAutomaticAmountAdjustment: fields({
         amount: { ...MONEY, description: 'Novo valor da competência, maior que zero e até o limite aprovado' },
       }),
-      PixAutomaticOccurrence: fields({
-        occurrenceId: { type: 'string', format: 'uuid' },
-        authorizationId: { type: 'string', format: 'uuid' },
-        competence: { type: 'string', pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'Mês de referência (YYYY-MM); uma única ocorrência por competência' },
-        dueDate: { ...BUSINESS_DATE, description: 'Dia original de vencimento, ou o último dia do mês sem esse dia' },
-        amount: MONEY,
-        currency: { type: 'string', enum: ['BRL'] },
-        status: { type: 'string', enum: [...OCCURRENCE_STATUSES], description: 'SCHEDULED antes do vencimento, DUE a partir dele pela data simulada; CANCELLED com a autorização; COMPLETED paga e REJECTED recusada pelo processamento, ambos terminais' },
-        statusChangedBy: { type: ['string', 'null'], enum: [...AUTHORIZATION_ACTORS, null], description: 'SYSTEM na mudança de elegibilidade; a parte que cancelou a autorização; null desde a geração' },
-        createdAt: { type: 'string', format: 'date-time' },
-        statusChangedAt: { type: ['string', 'null'], format: 'date-time' },
-        amountChangedAt: { type: ['string', 'null'], format: 'date-time' },
-        operationId: { type: ['string', 'null'], format: 'uuid', description: 'Operação financeira que pagou a ocorrência (COMPLETED); aparece nos extratos das duas contas como transferência' },
-        rejectionReason: { type: ['string', 'null'], enum: [...EXECUTION_REJECTIONS, null], description: 'Motivo da rejeição (REJECTED); não há nova tentativa' },
+      PixAutomaticOccurrence: fields(PIX_AUTOMATIC_OCCURRENCE_FIELDS),
+      PixAutomaticFacilitatorOccurrence: fields({
+        ...PIX_AUTOMATIC_OCCURRENCE_FIELDS,
+        recovery: {
+          oneOf: [{ $ref: '#/components/schemas/PixAutomaticRecovery' }, { type: 'null' }],
+          description: 'Série de tentativas técnicas, só para o facilitador; null se a ocorrência nunca falhou tecnicamente',
+        },
+      }),
+      PixAutomaticRecovery: fields({
+        series: { type: 'integer', minimum: 1, description: 'Série vigente; cada nova série pedida pelo facilitador soma um' },
+        attempts: { type: 'integer', minimum: 0, description: 'Falhas técnicas da série vigente; zero depois de encerrada ou de nova série' },
+        lastFailureClass: { type: 'string', enum: [...FAILURE_CLASSES], description: 'Classe neutra da última falha técnica, sem detalhe do erro' },
+        lastFailureAt: { type: 'string', format: 'date-time' },
+        nextAttemptAt: { type: ['string', 'null'], format: 'date-time', description: 'Próxima tentativa pelo tempo real; null fora de uma série com falha ou se suspensa' },
+        suspended: { type: 'boolean', description: 'Suspensa até o facilitador pedir nova série; continua DUE' },
+        suspendedAt: { type: ['string', 'null'], format: 'date-time' },
+        suspensionReason: { type: ['string', 'null'], enum: [...SUSPENSION_REASONS, null], description: 'EXHAUSTED: tentativas esgotadas; PERMANENT: falha permanente; WINDOW: janela de recuperação vencida' },
+      }),
+      PixAutomaticFacilitatorOccurrencePage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticFacilitatorOccurrence' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
       }),
       PixAutomaticOccurrencePage: fields({
         items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticOccurrence' } },

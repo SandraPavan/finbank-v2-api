@@ -131,6 +131,15 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
     expect(text).toContain('"service":"finbank-v2-worker"');
   });
 
+  it('recuperação (DEV-058) fora do limite: sai com 1, sem ecoar o valor', async () => {
+    const worker = startWorker({ DATABASE_URL: inject('appDatabaseUrl'), WORKER_RECOVERY_WINDOW_SECONDS: '987654' }, temp);
+    const code = await new Promise<number | null>((done) => worker.child.once('exit', done));
+    expect(code).toBe(1);
+    const text = `${worker.output.join('\n')}${worker.errors()}`;
+    expect(text).toContain('WORKER_RECOVERY_WINDOW_SECONDS');
+    expect(text).not.toContain('987654');
+  });
+
   it('sobe, bate, processa o pedido da varredura com a correlação dela, sobrevive ao exportador falhando e para com SIGTERM', async () => {
     const receiver = new Receiver();
     const endpoint = await receiver.start();

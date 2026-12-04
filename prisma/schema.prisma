@@ -139,6 +139,27 @@ enum PixAutomaticRejection {
   @@map("pix_automatic_rejection")
 }
 
+/// Classe neutra da falha técnica do PIX Automático (DEV-058); as três primeiras são transitórias.
+enum PixAutomaticFailureClass {
+  DATABASE_UNAVAILABLE
+  CONTENTION
+  TIMEOUT
+  INCONSISTENT_STATE
+  CONSTRAINT_VIOLATION
+  UNKNOWN
+
+  @@map("pix_automatic_failure_class")
+}
+
+/// Motivo da suspensão por falha técnica (D56): tentativas esgotadas, falha permanente ou janela vencida.
+enum PixAutomaticSuspension {
+  EXHAUSTED
+  PERMANENT
+  WINDOW
+
+  @@map("pix_automatic_suspension")
+}
+
 enum PixAutomaticActor {
   RECEIVER
   PAYER
@@ -792,6 +813,7 @@ model PixAutomaticOccurrence {
   amountChangedAt      DateTime?                    @map("amount_changed_at") @db.Timestamptz(3)
   authorization        PixAutomaticAuthorization    @relation(fields: [workspaceId, authorizationId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_occurrence_authorization_fkey")
   claims               PixAutomaticClaim[]
+  retries              PixAutomaticRetry[]
   /// Resultado da execução (DEV-057): operação do PaymentExecution em COMPLETED, motivo em REJECTED.
   operationId          String?                      @map("operation_id") @db.Uuid
   rejectionReason      PixAutomaticRejection?       @map("rejection_reason")
@@ -822,6 +844,25 @@ model PixAutomaticClaim {
 
   @@index([workspaceId, releasedAt, leaseExpiresAt], map: "pix_automatic_claim_workspace_idx")
   @@map("pix_automatic_claim")
+}
+
+/// Série de tentativas técnicas de uma ocorrência (DEV-058): contagem, última falha, próxima tentativa pelo tempo real
+/// ou suspensão até o facilitador (D56). Nunca resultado financeiro.
+model PixAutomaticRetry {
+  occurrenceId     String                   @id @map("occurrence_id") @db.Uuid
+  workspaceId      String                   @map("workspace_id") @db.Uuid
+  series           Int                      @default(1)
+  attempts         Int
+  firstFailureAt   DateTime?                @map("first_failure_at") @db.Timestamptz(3)
+  lastFailureAt    DateTime                 @map("last_failure_at") @db.Timestamptz(3)
+  lastFailureClass PixAutomaticFailureClass @map("last_failure_class")
+  nextAttemptAt    DateTime?                @map("next_attempt_at") @db.Timestamptz(3)
+  suspendedAt      DateTime?                @map("suspended_at") @db.Timestamptz(3)
+  suspensionReason PixAutomaticSuspension?  @map("suspension_reason")
+  occurrence       PixAutomaticOccurrence   @relation(fields: [workspaceId, occurrenceId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_retry_occurrence_fkey")
+
+  @@index([workspaceId, suspendedAt, nextAttemptAt], map: "pix_automatic_retry_workspace_idx")
+  @@map("pix_automatic_retry")
 }
 
 /// Pausa do processamento por workspace (D49), em revisões só de inserção. Sem revisão, não pausado.

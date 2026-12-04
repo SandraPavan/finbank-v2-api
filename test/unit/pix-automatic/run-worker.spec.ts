@@ -33,7 +33,7 @@ function harness(options: { wake?: WakeRequest[][]; failCycle?: number; stopAfte
       }
       return Promise.resolve({
         correlationId,
-        workspaces: [{ workspaceId: workspaceIds?.[0] ?? WS, result: 'DONE', counts: { generated: 1, due: 0, scheduled: 0 }, claimed: 2, outcomes: { COMPLETED: 1, REJECTED: 1, HELD: 0, NOT_DUE: 0, STALE: 0 }, failed: 0 }],
+        workspaces: [{ workspaceId: workspaceIds?.[0] ?? WS, result: 'DONE', counts: { generated: 1, due: 0, scheduled: 0 }, claimed: 2, outcomes: { COMPLETED: 1, REJECTED: 1, HELD: 0, NOT_DUE: 0, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0 }, failed: 0 }],
       });
     },
     consumeWakeRequests: (): Promise<readonly WakeRequest[]> => Promise.resolve(wake.shift() ?? []),

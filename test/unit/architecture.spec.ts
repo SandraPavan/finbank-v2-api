@@ -494,7 +494,7 @@ describe('abertura de conta do cliente', () => {
     const uses = users.flatMap((f) => [...f.text.matchAll(/import \{([^}]+)\} from '[^']*payment-execution\/adapters[^']*'/g)].map((m) => m[1]?.trim()));
     expect(uses.flatMap((u) => (u ?? '').split(',').map((x) => x.trim())).sort()).toEqual([
       'changeAccountStatus', 'creditWithin', 'creditWithin', 'ensureContraAccount', 'ensureContraAccount', 'openCustomerAccount', 'openCustomerAccount',
-      'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount', 'transferWithin', 'transferWithin',
+      'operationExistsWithin', 'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount', 'transferWithin', 'transferWithin',
     ]);
   });
 });
@@ -617,6 +617,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
       'pix-automatic/domain/execution.ts',
       'pix-automatic/domain/occurrence.ts',
       'pix-automatic/domain/processing.ts',
+      'pix-automatic/domain/recovery.ts',
       'pix-automatic/http/pix-automatic-authorization.controller.ts',
       'pix-automatic/http/pix-automatic-occurrence.controller.ts',
       'pix-automatic/pix-automatic.module.ts',
@@ -646,30 +647,34 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
       expect(core.sort(), file.path).toEqual(file.path === executor ? ['../../payment-execution/adapters/prisma-payment-execution.store.js', '../../payment-execution/domain/errors.js'] : []);
     }
     const text = module.find((f) => f.path === executor)?.text ?? '';
-    expect(text).toMatch(/import \{ transferWithin \} from '\.\.\/\.\.\/payment-execution\/adapters\/prisma-payment-execution\.store\.js'/);
+    // DEV-058: a consulta somente leitura da operação derivada detecta estado incoerente antes do núcleo.
+    expect(text).toMatch(/import \{ operationExistsWithin, transferWithin \} from '\.\.\/\.\.\/payment-execution\/adapters\/prisma-payment-execution\.store\.js'/);
     expect(text).toMatch(/import \{ PaymentExecutionError \} from '\.\.\/\.\.\/payment-execution\/domain\/errors\.js'/);
   });
 
   it('execução (DEV-057): ordem de travas igual à do cancelamento, fencing antes do núcleo, recusa desfeita pelo savepoint', () => {
     const adapter = module.find((f) => f.path.endsWith('prisma-pix-automatic-execution.store.ts'))?.text ?? '';
     const commit = adapter.slice(adapter.indexOf('private async commit('), adapter.indexOf('private async reject('));
-    const order = ['lockWorkspaceUse(', 'lockClockShared(', 'todayIn(', 'FOR SHARE OF a', 'FOR UPDATE`;', '"lease_expires_at" > clock_timestamp()', 'decideExecution(', 'SAVEPOINT pix_automatic_execution', 'transferWithin(', 'ROLLBACK TO SAVEPOINT pix_automatic_execution', "'COMPLETED'"];
+    const order = ['lockWorkspaceUse(', 'lockClockShared(', 'todayIn(', 'FOR SHARE OF a', 'FOR UPDATE`;', '"lease_expires_at" > clock_timestamp()', 'decideExecution(', 'operationExistsWithin(', 'SAVEPOINT pix_automatic_execution', 'transferWithin(', 'ROLLBACK TO SAVEPOINT pix_automatic_execution', "'COMPLETED'"];
     const positions = order.map((marker) => commit.indexOf(marker));
     expect(positions.every((p) => p > 0), positions.join(',')).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(commit).toMatch(/"fencing_token" = \$\{claim\.fencingToken\}/);
-    expect(commit).toMatch(/operationKey: executionOperationKey\(claim\.occurrenceId\)/);
+    expect(commit).toMatch(/const operationKey = executionOperationKey\(claim\.occurrenceId\)/);
+    expect(commit).toMatch(/set_config\('lock_timeout'/);
     expect(commit).not.toMatch(/modality/);
     expect(adapter).not.toMatch(/console\.|Logger|randomUUID|Math\.random/);
   });
 
   it('só a raiz compõe o módulo; o relógio usa apenas a expiração e a sincronização dos adaptadores; o contrato HTTP lê só constantes do domínio', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-automatic/') && imports(f.text).some((s) => /\/pix-automatic\//.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'http/openapi.ts', 'simulation-clock/adapters/prisma-simulation-clock.store.ts', 'worker-healthcheck.ts', 'worker.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'config/worker-config.ts', 'http/openapi.ts', 'simulation-clock/adapters/prisma-simulation-clock.store.ts', 'worker-healthcheck.ts', 'worker.ts']);
+    // A configuração do worker só lê o tipo da política de recuperação (DEV-058, D58).
+    expect(imports(files.find((f) => f.path === 'config/worker-config.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/recovery.js']);
     const clock = files.find((f) => f.path === 'simulation-clock/adapters/prisma-simulation-clock.store.ts')?.text ?? '';
     expect(clock).toMatch(/import \{ expireAuthorizationsWithin \} from '\.\.\/\.\.\/pix-automatic\/adapters\/prisma-pix-automatic-authorization\.store\.js'/);
     expect(clock).toMatch(/import \{ syncOccurrencesWithin \} from '\.\.\/\.\.\/pix-automatic\/adapters\/prisma-pix-automatic-occurrence\.store\.js'/);
-    expect(imports(files.find((f) => f.path === 'http/openapi.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/authorization.js', '../pix-automatic/domain/execution.js', '../pix-automatic/domain/occurrence.js']);
+    expect(imports(files.find((f) => f.path === 'http/openapi.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/authorization.js', '../pix-automatic/domain/execution.js', '../pix-automatic/domain/occurrence.js', '../pix-automatic/domain/recovery.js']);
   });
 
   it('worker (DEV-056): laço sem NestJS, Prisma nem HTTP; entrada com composição manual dos mesmos adaptadores, sem porta', () => {
@@ -682,7 +687,8 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
     expect(imports(worker).filter((s) => /@nestjs|express|node:http|http\//.test(s))).toEqual([]);
     expect(worker).not.toMatch(/\.listen\(|createServer/);
     expect(worker).toMatch(/new PrismaPixAutomaticProcessingStore\(/);
-    expect(worker).toMatch(/new PrismaPixAutomaticExecutor\(prisma\.client\)/);
+    expect(worker).toMatch(/new PrismaPixAutomaticExecutor\(prisma\.client, config\.recovery\)/);
+    expect(worker).toMatch(/windowSeconds: config\.recovery\.windowSeconds/);
     expect(worker).toMatch(/process\.once\('SIGTERM'/);
     // O processamento usa a mesma sincronização da varredura e do relógio (sem duplicar regra).
     const processing = module.find((f) => f.path.endsWith('prisma-pix-automatic-processing.store.ts'))?.text ?? '';

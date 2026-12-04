@@ -8,6 +8,8 @@ import {
   PixAutomaticOccurrenceService,
   type PixAutomaticOccurrenceStore,
   type RescanResult,
+  type RetryResult,
+  type StoredRecovery,
   type StoredOccurrence,
 } from '../../../src/pix-automatic/application/pix-automatic-occurrence.service.js';
 import type { AdjustSnapshot } from '../../../src/pix-automatic/domain/occurrence.js';
@@ -23,11 +25,17 @@ const stored = (id: string, due: string): StoredOccurrence => ({
   statusChangedBy: null, createdAt: new Date('2026-12-03T10:00:00.000Z'), statusChangedAt: null, amountChangedAt: null, operationId: null, rejectionReason: null,
 });
 
-function service(options: { party?: boolean; adjust?: (rule: (s: AdjustSnapshot) => unknown) => AdjustResult; rescan?: RescanResult } = {}) {
+const SUSPENDED: StoredRecovery = {
+  series: 1, attempts: 3, lastFailureClass: 'CONTENTION', lastFailureAt: new Date('2026-12-03T10:05:00.000Z'), nextAttemptAt: null,
+  suspendedAt: new Date('2026-12-03T10:05:00.000Z'), suspensionReason: 'EXHAUSTED',
+};
+
+function service(options: { party?: boolean; adjust?: (rule: (s: AdjustSnapshot) => unknown) => AdjustResult; rescan?: RescanResult; retry?: RetryResult } = {}) {
   const store: PixAutomaticOccurrenceStore = {
     listForParty: (_w, _i, _a, _s, limit) =>
       Promise.resolve(options.party === false ? null : [stored(OCC, '2027-03-05'), stored('77777777-7777-4777-8777-777777777777', '2027-02-05')].slice(0, limit)),
-    listForWorkspace: () => Promise.resolve([stored(OCC, '2027-03-05')]),
+    listForWorkspace: () => Promise.resolve([{ ...stored(OCC, '2027-03-05'), recovery: SUSPENDED }, { ...stored('77777777-7777-4777-8777-777777777777', '2027-02-05'), recovery: null }]),
+    retry: () => Promise.resolve(options.retry ?? { kind: 'RECORDED', occurrence: { ...stored(OCC, '2027-03-05'), status: 'DUE', recovery: { ...SUSPENDED, series: 2, attempts: 0, suspendedAt: null, suspensionReason: null } } }),
     adjust: (_a, _id, rule) => Promise.resolve(options.adjust?.(rule) ?? { kind: 'NOT_FOUND' }),
     rescan: () => Promise.resolve(options.rescan ?? { kind: 'DONE', counts: { generated: 2, due: 1, scheduled: 0 } }),
   };
@@ -82,5 +90,23 @@ describe('serviço das ocorrências', () => {
     expect(await service().rescan(access, 'c')).toEqual({ generated: 2, due: 1, scheduled: 0 });
     expect(await code(service({ rescan: { kind: 'ARCHIVED' } }).rescan(access, 'c'))).toBe('WORKSPACE_ARCHIVED');
     expect(await code(service({ rescan: { kind: 'DENIED' } }).rescan(access, 'c'))).toBe('ACCESS_LOST');
+  });
+
+  it('facilitador vê a série técnica em texto, sem dado pessoal; nunca falhou: null (D59)', async () => {
+    const page = await service().listForWorkspace({ ...access, role: 'FACILITATOR' }, {});
+    expect(page.items.map((i) => i.recovery)).toEqual([
+      { series: 1, attempts: 3, lastFailureClass: 'CONTENTION', lastFailureAt: '2026-12-03T10:05:00.000Z', nextAttemptAt: null, suspended: true, suspendedAt: '2026-12-03T10:05:00.000Z', suspensionReason: 'EXHAUSTED' },
+      null,
+    ]);
+  });
+
+  it('nova série: devolve a ocorrência fora da suspensão; recusas tipadas (D56)', async () => {
+    const desk: WorkspaceAccess = { ...access, role: 'FACILITATOR' };
+    expect((await service().retry(desk, OCC, 'c')).recovery).toMatchObject({ series: 2, attempts: 0, suspended: false });
+    expect(await code(service({ retry: { kind: 'NOT_SUSPENDED' } }).retry(desk, OCC, 'c'))).toBe('INVALID_TRANSITION');
+    expect(await code(service({ retry: { kind: 'ARCHIVED' } }).retry(desk, OCC, 'c'))).toBe('WORKSPACE_ARCHIVED');
+    expect(await code(service({ retry: { kind: 'DENIED' } }).retry(desk, OCC, 'c'))).toBe('ACCESS_LOST');
+    expect(await code(service({ retry: { kind: 'NOT_FOUND' } }).retry(desk, OCC, 'c'))).toBe('NOT_FOUND');
+    expect(await code(service().retry(desk, 'nao-e-uuid', 'c'))).toBe('NOT_FOUND');
   });
 });

@@ -21,7 +21,7 @@ import { type Browser, call, startApp } from '../authentication/http-support.js'
 import { type AuthHarness, authHarness } from '../authentication/support.js';
 import { authorizationKit, formattedCpf, problem, type Scenario } from './support.js';
 
-const request = (workerId: string, change: Partial<ClaimRequest> = {}): ClaimRequest => ({ workerId, batch: 50, leaseSeconds: 60, ...change });
+const request = (workerId: string, change: Partial<ClaimRequest> = {}): ClaimRequest => ({ workerId, batch: 50, leaseSeconds: 60, windowSeconds: 86_400, ...change });
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Executor que segura a reivindicação (sem liberar), para provar exclusividade e lease. */
@@ -115,7 +115,7 @@ describe('processamento do PIX Automático pelo worker (PostgreSQL real)', () =>
       const { revision } = (await desk.api('GET', `/facilitator/workspaces/${s.workspaceId}/clock`)).body as { revision: number };
       const report = await service().runCycle([s.workspaceId], 'corr-ciclo-0001');
       const [result] = report.workspaces;
-      expect(result).toMatchObject({ workspaceId: s.workspaceId, result: 'DONE', claimed: 2, outcomes: { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 2, STALE: 0 }, failed: 0 });
+      expect(result).toMatchObject({ workspaceId: s.workspaceId, result: 'DONE', claimed: 2, outcomes: { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 2, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0 }, failed: 0 });
       const rows = await occurrences();
       expect(rows.map((o) => `${o.competence}:${o.status}:${o.amountCents.toString()}`)).toEqual(['2027-02:DUE:1000', '2027-03:DUE:1000', '2027-04:SCHEDULED:1000']);
       const attempts = await claims();
