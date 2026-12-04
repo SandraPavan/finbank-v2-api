@@ -1,4 +1,4 @@
-// Worker de PIX Automático (DEV-056): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
+// Worker de PIX Automático (DEV-056; execução pelo PaymentExecution desde a DEV-057): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
 // de uso da API. Partida: `node --import ./dist/telemetry-worker.js dist/worker.js`. Conecta pelo usuário de execução.
 // SIGTERM ou SIGINT: não começa trabalho novo, conclui o que já reivindicou e fecha a conexão.
 import { randomBytes } from 'node:crypto';
@@ -7,8 +7,9 @@ import { loadWorkerConfig } from './config/worker-config.js';
 import { JsonLog, WORKER_SERVICE } from './observability/json-log.js';
 import { DatabaseUnavailableError } from './persistence/database-errors.js';
 import { PrismaService } from './persistence/prisma.service.js';
+import { PrismaPixAutomaticExecutor } from './pix-automatic/adapters/prisma-pix-automatic-execution.store.js';
 import { PrismaPixAutomaticProcessingStore } from './pix-automatic/adapters/prisma-pix-automatic-processing.store.js';
-import { PixAutomaticProcessingService, ProvisionalClaimExecutor } from './pix-automatic/application/pix-automatic-processing.service.js';
+import { PixAutomaticProcessingService } from './pix-automatic/application/pix-automatic-processing.service.js';
 import { heartbeatWriter } from './pix-automatic/worker/heartbeat.js';
 import { runWorker } from './pix-automatic/worker/run-worker.js';
 
@@ -25,7 +26,7 @@ async function start(): Promise<void> {
     const store = new PrismaPixAutomaticProcessingStore(prisma.client);
     // Identidade opaca por processo: sem host, usuário ou caminho.
     const workerId = `w-${randomBytes(8).toString('hex')}`;
-    const service = new PixAutomaticProcessingService(store, new ProvisionalClaimExecutor(store), {
+    const service = new PixAutomaticProcessingService(store, new PrismaPixAutomaticExecutor(prisma.client), {
       workerId,
       batch: config.claimBatch,
       leaseSeconds: config.leaseSeconds,

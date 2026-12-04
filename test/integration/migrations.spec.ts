@@ -55,6 +55,7 @@ describe('migrações Prisma em banco descartável', () => {
         'enum PaymentModality',
         'enum PixAutomaticActor',
         'enum PixAutomaticOccurrenceStatus',
+        'enum PixAutomaticRejection',
         'enum PixAutomaticStatus',
         'enum PixKeyStatus',
         'enum PixKeyType',
@@ -132,6 +133,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261215000000_pix_automatic_authorization', finished: true },
       { migration_name: '20261216000000_pix_automatic_occurrence', finished: true },
       { migration_name: '20261217000000_pix_automatic_processing', finished: true },
+      { migration_name: '20261218000000_pix_automatic_execution', finished: true },
     ]);
   });
 
@@ -140,7 +142,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(29);
+    expect(rows[0]?.total).toBe(30);
   });
 
   it('migrate status informa banco atualizado', async () => {

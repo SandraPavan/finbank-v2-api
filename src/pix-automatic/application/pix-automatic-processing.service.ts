@@ -1,6 +1,7 @@
 // Processamento do PIX Automático (DEV-056): ciclo do worker por workspace (gera e atualiza a elegibilidade como a
-// varredura, reivindica as ocorrências DUE e entrega cada reivindicação ao executor) e, para o facilitador vinculado,
-// estado, pausa e retomada da própria turma. Nada aqui movimenta saldo; a reivindicação não é compromisso financeiro.
+// varredura, reivindica as ocorrências DUE e entrega cada reivindicação ao executor, que paga pelo PaymentExecution
+// desde a DEV-057) e, para o facilitador vinculado, estado, pausa e retomada da própria turma. A reivindicação não é
+// compromisso financeiro; o compromisso é a transação do executor.
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { type Claim, pauseChange, type WorkspaceSkip } from '../domain/processing.js';
 import { PixAutomaticAuthorizationError } from './pix-automatic-authorization.service.js';
@@ -34,22 +35,22 @@ export interface PixAutomaticProcessingStore {
   consumeWakeRequests(limit: number): Promise<readonly WakeRequest[]>;
 }
 
-/** Quem conclui uma reivindicação. Nesta versão, o provisório só a libera (D48); a execução financeira vem depois. */
+/**
+ * Resultado de uma reivindicação entregue ao executor (DEV-057): paga, rejeitada (terminal), em espera pelo bloqueio de
+ * integridade (continua DUE), não mais DUE (cancelada ou retrocesso) ou com a reivindicação já não vigente (fencing).
+ */
+export const EXECUTION_OUTCOMES = ['COMPLETED', 'REJECTED', 'HELD', 'NOT_DUE', 'STALE'] as const;
+export type ExecutionOutcome = (typeof EXECUTION_OUTCOMES)[number];
+
+/** Quem conclui uma reivindicação: a transação de compromisso, pelo PaymentExecution (D51). */
 export interface ClaimExecutor {
-  execute(claim: Claim): Promise<'RELEASED' | 'STALE'>;
+  execute(claim: Claim, correlationId: string): Promise<ExecutionOutcome>;
 }
 
-/** Executor provisório (D48): libera a reivindicação sem mudar estado nem valor da ocorrência. */
-export class ProvisionalClaimExecutor implements ClaimExecutor {
-  constructor(private readonly store: Pick<PixAutomaticProcessingStore, 'release'>) {}
-
-  async execute(claim: Claim): Promise<'RELEASED' | 'STALE'> {
-    return (await this.store.release(claim)) ? 'RELEASED' : 'STALE';
-  }
-}
+export type OutcomeCounts = Readonly<Record<ExecutionOutcome, number>>;
 
 export type WorkspaceCycleResult =
-  | { readonly workspaceId: string; readonly result: 'DONE'; readonly counts: SyncCounts; readonly claimed: number; readonly released: number; readonly stale: number }
+  | { readonly workspaceId: string; readonly result: 'DONE'; readonly counts: SyncCounts; readonly claimed: number; readonly outcomes: OutcomeCounts; readonly failed: number }
   | { readonly workspaceId: string; readonly result: WorkspaceSkip | 'FAILED' };
 
 export interface CycleReport {
@@ -99,16 +100,18 @@ export class PixAutomaticProcessingService {
       if (typeof claims === 'string') {
         return { workspaceId, result: claims };
       }
-      let released = 0;
-      let stale = 0;
+      const outcomes: Record<ExecutionOutcome, number> = { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0 };
+      let failed = 0;
       for (const claim of claims) {
-        if ((await this.executor.execute(claim)) === 'RELEASED') {
-          released += 1;
-        } else {
-          stale += 1;
+        try {
+          outcomes[await this.executor.execute(claim, correlationId)] += 1;
+        } catch {
+          // Falha técnica numa ocorrência: a transação foi desfeita e ela continua DUE; o lease vence e outra tentativa
+          // a pega. As demais seguem.
+          failed += 1;
         }
       }
-      return { workspaceId, result: 'DONE', counts, claimed: claims.length, released, stale };
+      return { workspaceId, result: 'DONE', counts, claimed: claims.length, outcomes: Object.freeze(outcomes), failed };
     } catch {
       // Isolada por workspace: o próximo ciclo tenta de novo; reivindicações sem liberação vencem pelo lease.
       return { workspaceId, result: 'FAILED' };

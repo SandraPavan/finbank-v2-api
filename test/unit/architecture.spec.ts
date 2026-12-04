@@ -387,8 +387,8 @@ describe('arquitetura do relógio simulado', () => {
       'payment-execution/adapters/prisma-account-ledger.reader.ts', 'persistence/calendar-period-sql.ts', 'persistence/clock-locks.ts',
       'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
       'pix-automatic/adapters/transaction-checks.ts', 'pix-automatic/application/pix-automatic-authorization.service.ts',
-      'pix-automatic/application/pix-automatic-occurrence.service.ts', 'pix-automatic/domain/authorization.ts', 'pix-automatic/domain/occurrence.ts',
-      'pix-payment/domain/pix-payment.ts',
+      'pix-automatic/application/pix-automatic-occurrence.service.ts', 'pix-automatic/domain/authorization.ts', 'pix-automatic/domain/execution.ts',
+      'pix-automatic/domain/occurrence.ts', 'pix-payment/domain/pix-payment.ts',
     ]);
     for (const user of users.filter((f) => /statement|pix-payment|pix-automatic|ledger\.reader|calendar-period-sql|clock-locks/.test(f.path))) {
       expect(imports(user.text).filter((s) => s.includes('simulation-clock')).every((s) => /domain\/(calendar-period|business-date)\.js$/.test(s)), user.path).toBe(true);
@@ -487,13 +487,14 @@ describe('abertura de conta do cliente', () => {
       'bank-account/adapters/prisma-bank-account.store.ts',
       'bank-account/adapters/prisma-educational-credit.store.ts',
       'onboarding/adapters/prisma-onboarding.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts',
       'pix-payment/adapters/prisma-pix-payment.store.ts',
       'workspace-preparation/adapters/prisma-workspace-preparation.store.ts',
     ]);
     const uses = users.flatMap((f) => [...f.text.matchAll(/import \{([^}]+)\} from '[^']*payment-execution\/adapters[^']*'/g)].map((m) => m[1]?.trim()));
     expect(uses.flatMap((u) => (u ?? '').split(',').map((x) => x.trim())).sort()).toEqual([
       'changeAccountStatus', 'creditWithin', 'creditWithin', 'ensureContraAccount', 'ensureContraAccount', 'openCustomerAccount', 'openCustomerAccount',
-      'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount', 'transferWithin',
+      'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount', 'transferWithin', 'transferWithin',
     ]);
   });
 });
@@ -598,13 +599,14 @@ describe('arquitetura do pagamento PIX', () => {
   });
 });
 
-describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
+describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
   const module = files.filter((f) => f.path.startsWith('pix-automatic/'));
 
   it('encontra os arquivos do módulo (sanidade do teste)', () => {
     expect(module.map((f) => f.path).sort()).toEqual([
       'pix-automatic/adapters/cycle-requests.ts',
       'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
       'pix-automatic/adapters/transaction-checks.ts',
@@ -612,6 +614,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
       'pix-automatic/application/pix-automatic-occurrence.service.ts',
       'pix-automatic/application/pix-automatic-processing.service.ts',
       'pix-automatic/domain/authorization.ts',
+      'pix-automatic/domain/execution.ts',
       'pix-automatic/domain/occurrence.ts',
       'pix-automatic/domain/processing.ts',
       'pix-automatic/http/pix-automatic-authorization.controller.ts',
@@ -626,19 +629,38 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
     for (const file of module.filter((f) => /^pix-automatic\/(domain|application)\//.test(f.path))) {
       for (const spec of imports(file.text)) {
         expect(spec, file.path).toMatch(
-          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/authorization\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^node:crypto$/,
+          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/(authorization|occurrence)\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^node:crypto$/,
         );
       }
       expect(file.text, file.path).not.toMatch(/new Date\(\)|Date\.now|console\.|Logger/);
     }
   });
 
-  it('não movimenta saldo: nenhuma escrita em conta, operação ou ledger, nenhum uso do PaymentExecution nem dos modos educacionais', () => {
+  it('nenhuma escrita direta em conta, operação ou ledger; só o executor (DEV-057) usa o PaymentExecution, e só transferWithin e seus erros', () => {
+    const executor = 'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts';
     for (const file of module) {
       expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
       expect(file.text, file.path).not.toMatch(/balance_cents|balanceCents|ledger_entry|payment_operation/);
-      expect(imports(file.text).join(' '), file.path).not.toMatch(/payment-execution|reconciliation|education|authentication|administration/);
+      expect(imports(file.text).join(' '), file.path).not.toMatch(/reconciliation|education|authentication|administration/);
+      const core = imports(file.text).filter((s) => s.includes('payment-execution'));
+      expect(core.sort(), file.path).toEqual(file.path === executor ? ['../../payment-execution/adapters/prisma-payment-execution.store.js', '../../payment-execution/domain/errors.js'] : []);
     }
+    const text = module.find((f) => f.path === executor)?.text ?? '';
+    expect(text).toMatch(/import \{ transferWithin \} from '\.\.\/\.\.\/payment-execution\/adapters\/prisma-payment-execution\.store\.js'/);
+    expect(text).toMatch(/import \{ PaymentExecutionError \} from '\.\.\/\.\.\/payment-execution\/domain\/errors\.js'/);
+  });
+
+  it('execução (DEV-057): ordem de travas igual à do cancelamento, fencing antes do núcleo, recusa desfeita pelo savepoint', () => {
+    const adapter = module.find((f) => f.path.endsWith('prisma-pix-automatic-execution.store.ts'))?.text ?? '';
+    const commit = adapter.slice(adapter.indexOf('private async commit('), adapter.indexOf('private async reject('));
+    const order = ['lockWorkspaceUse(', 'lockClockShared(', 'todayIn(', 'FOR SHARE OF a', 'FOR UPDATE`;', '"lease_expires_at" > clock_timestamp()', 'decideExecution(', 'SAVEPOINT pix_automatic_execution', 'transferWithin(', 'ROLLBACK TO SAVEPOINT pix_automatic_execution', "'COMPLETED'"];
+    const positions = order.map((marker) => commit.indexOf(marker));
+    expect(positions.every((p) => p > 0), positions.join(',')).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(commit).toMatch(/"fencing_token" = \$\{claim\.fencingToken\}/);
+    expect(commit).toMatch(/operationKey: executionOperationKey\(claim\.occurrenceId\)/);
+    expect(commit).not.toMatch(/modality/);
+    expect(adapter).not.toMatch(/console\.|Logger|randomUUID|Math\.random/);
   });
 
   it('só a raiz compõe o módulo; o relógio usa apenas a expiração e a sincronização dos adaptadores; o contrato HTTP lê só constantes do domínio', () => {
@@ -647,7 +669,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
     const clock = files.find((f) => f.path === 'simulation-clock/adapters/prisma-simulation-clock.store.ts')?.text ?? '';
     expect(clock).toMatch(/import \{ expireAuthorizationsWithin \} from '\.\.\/\.\.\/pix-automatic\/adapters\/prisma-pix-automatic-authorization\.store\.js'/);
     expect(clock).toMatch(/import \{ syncOccurrencesWithin \} from '\.\.\/\.\.\/pix-automatic\/adapters\/prisma-pix-automatic-occurrence\.store\.js'/);
-    expect(imports(files.find((f) => f.path === 'http/openapi.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/authorization.js', '../pix-automatic/domain/occurrence.js']);
+    expect(imports(files.find((f) => f.path === 'http/openapi.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/authorization.js', '../pix-automatic/domain/execution.js', '../pix-automatic/domain/occurrence.js']);
   });
 
   it('worker (DEV-056): laço sem NestJS, Prisma nem HTTP; entrada com composição manual dos mesmos adaptadores, sem porta', () => {
@@ -660,7 +682,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
     expect(imports(worker).filter((s) => /@nestjs|express|node:http|http\//.test(s))).toEqual([]);
     expect(worker).not.toMatch(/\.listen\(|createServer/);
     expect(worker).toMatch(/new PrismaPixAutomaticProcessingStore\(/);
-    expect(worker).toMatch(/new ProvisionalClaimExecutor\(/);
+    expect(worker).toMatch(/new PrismaPixAutomaticExecutor\(prisma\.client\)/);
     expect(worker).toMatch(/process\.once\('SIGTERM'/);
     // O processamento usa a mesma sincronização da varredura e do relógio (sem duplicar regra).
     const processing = module.find((f) => f.path.endsWith('prisma-pix-automatic-processing.store.ts'))?.text ?? '';
@@ -706,9 +728,12 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-056)', () => {
     const clock = files.find((f) => f.path === 'simulation-clock/adapters/prisma-simulation-clock.store.ts')?.text ?? '';
     expect(clock.indexOf('lockClockExclusive(')).toBeLessThan(clock.indexOf('syncOccurrencesWithin(tx'));
     expect(clock.indexOf('syncOccurrencesWithin(tx')).toBeLessThan(clock.indexOf('expireAuthorizationsWithin(tx'));
-    // Nenhum caminho até PROCESSING ou resultados: só SCHEDULED, DUE e CANCELLED são escritos.
+    // Nenhum caminho até PROCESSING; resultados (COMPLETED, REJECTED) só pelo executor da DEV-057.
     for (const file of module.filter((f) => f.path.includes('/adapters/'))) {
-      expect(file.text, file.path).not.toMatch(/'(PROCESSING|COMPLETED)'|"status" = 'REJECTED'.*occurrence/);
+      expect(file.text, file.path).not.toMatch(/'PROCESSING'/);
+      if (!file.path.endsWith('prisma-pix-automatic-execution.store.ts')) {
+        expect(file.text, file.path).not.toMatch(/'COMPLETED'|"status" = 'REJECTED'.*occurrence/);
+      }
     }
   });
 });
@@ -773,7 +798,8 @@ describe('arquitetura dos logs (DEV-046)', () => {
     expect(users).toEqual([
       'access/http/access.guard.ts', 'authentication/http/authentication.controller.ts', 'br-code/http/br-code.controller.ts', 'http/access-log.ts',
       'payment-execution/adapters/prisma-payment-execution.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts',
-      'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
       'pix-payment/adapters/prisma-pix-payment.store.ts', 'reconciliation/adapters/prisma-integrity.store.ts', 'start-telemetry.ts',
     ]);
     expect(users.filter((p) => /\/(domain|application)\//.test(p))).toEqual([]);

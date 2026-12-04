@@ -1,5 +1,6 @@
 // Cenários da autorização de PIX Automático, preparados pelo dono do banco: recebedor e pagador com senha, conta, cadastro
-// aprovado e chave CPF ativa do pagador. Nenhum dinheiro: a autorização não movimenta saldo.
+// aprovado e chave CPF ativa do pagador. Nenhum dinheiro: a autorização não movimenta saldo; o crédito educacional pela
+// rota do facilitador (PaymentExecution) prepara o saldo para a execução recorrente (DEV-057).
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { expect } from 'vitest';
@@ -81,6 +82,12 @@ export function authorizationKit(h: AuthHarness, server: () => { app: NestExpres
     return desk.api('PATCH', `/facilitator/workspaces/${workspaceId}/clock`, { baseRevision: current.body['revision'], date });
   }
 
+  /** Crédito educacional pela rota do facilitador, com chave nova. */
+  async function credit(desk: Browser, workspaceId: string, party: Party, amount: string): Promise<void> {
+    const reply = await desk.api('POST', `/facilitator/workspaces/${workspaceId}/customers/${party.person.id}/account/educational-credits`, { amount, justification: 'Saldo inicial da atividade' }, { 'idempotency-key': `credito-${randomUUID()}` });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(201);
+  }
+
   /** Movimentação financeira e saldos do workspace: a autorização nunca os altera. */
   async function money(workspaceId: string) {
     return {
@@ -98,5 +105,5 @@ export function authorizationKit(h: AuthHarness, server: () => { app: NestExpres
     });
   }
 
-  return { keyOf, customerBeside, scenario, signedIn, facilitatorOf, setClock, money, audits };
+  return { keyOf, customerBeside, scenario, signedIn, facilitatorOf, setClock, credit, money, audits };
 }

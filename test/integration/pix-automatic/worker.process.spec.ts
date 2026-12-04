@@ -1,7 +1,8 @@
 // Worker no build real (DEV-056): `node --import dist/telemetry-worker.js dist/worker.js` num processo filho, pelo usuário
 // de execução, com um receptor OTLP mínimo em 127.0.0.1 aberto pelo teste. Prova configuração recusada sem ecoar valores,
-// batimento e healthcheck, ciclo imediato pedido pela varredura com a correlação dela nos spans e no log, falha do
-// exportador sem mudar o processamento e encerramento ordenado por SIGTERM.
+// batimento e healthcheck, pagamento da ocorrência DUE pelo PaymentExecution (DEV-057), ciclo imediato pedido pela
+// varredura com a correlação dela nos spans e no log, falha do exportador sem mudar o processamento e encerramento
+// ordenado por SIGTERM.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -143,7 +144,9 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
     }, { 'idempotency-key': `worker-${randomUUID()}` });
     const authorizationId = created.body['authorizationId'] as string;
     expect((await payerBrowser.api('POST', `/pix/automatic/authorizations/${authorizationId}/approve`, { approvedLimit: '15.00' })).status).toBe(200);
+    await kit.credit(desk, s.workspaceId, s.payer, '50.00');
     await kit.setClock(desk, s.workspaceId, '2027-02-05');
+    const completed = async () => h.db.client.pixAutomaticOccurrence.count({ where: { workspaceId: s.workspaceId, status: 'COMPLETED' } });
 
     const worker = startWorker({
       DATABASE_URL: inject('appDatabaseUrl'), FINBANK_ENVIRONMENT: 'ISOLATED', LOG_LEVEL: 'info', TRACE_EXPORTER: 'otlp', TRACE_OTLP_ENDPOINT: endpoint,
@@ -161,22 +164,30 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
           return false;
         }
       }, 10_000)).toBe(true);
-      // Primeiro ciclo (partida): reivindica e libera a ocorrência DUE.
-      expect(await until(async () => (await h.db.client.pixAutomaticClaim.count({ where: { workspaceId: s.workspaceId, releasedAt: { not: null } } })) === 1)).toBe(true);
+      // Primeiro ciclo (partida): paga a ocorrência DUE de fevereiro e libera a reivindicação.
+      expect(await until(async () => (await completed()) === 1)).toBe(true);
+      expect(await h.db.client.pixAutomaticClaim.count({ where: { workspaceId: s.workspaceId, releasedAt: null } })).toBe(0);
 
-      // O exportador falha: o processamento segue igual.
+      // O exportador falha: o processamento segue igual (março vence e é pago pelo ciclo pedido pela varredura).
       receiver.mode = 'error';
+      await kit.setClock(desk, s.workspaceId, '2027-03-05');
       const rescan = await desk.api('POST', `/facilitator/workspaces/${s.workspaceId}/scheduler/rescan`, {});
       expect(rescan.status).toBe(200);
       const correlation = rescan.headers['x-correlation-id'] as string;
       expect(await until(async () => (await h.db.client.pixAutomaticWorkspaceCycle.findUnique({ where: { workspaceId: s.workspaceId } }))?.lastCorrelationId === correlation)).toBe(true);
-      expect(await until(async () => (await h.db.client.pixAutomaticClaim.findFirst({ where: { workspaceId: s.workspaceId } }))?.fencingToken === 2n)).toBe(true);
+      expect(await until(async () => (await completed()) === 2)).toBe(true);
       receiver.mode = 'ok';
+      await kit.setClock(desk, s.workspaceId, '2027-04-05');
       const again = await desk.api('POST', `/facilitator/workspaces/${s.workspaceId}/scheduler/rescan`, {});
       const second = again.headers['x-correlation-id'] as string;
       expect(await until(() => receiver.spans.some((span) => span.name === 'pix.automatic.claim' && attr(span, 'finbank.correlation_id') === second))).toBe(true);
       const cycle = receiver.spans.find((span) => span.name === 'pix.automatic.cycle' && attr(span, 'finbank.correlation_id') === second);
       expect(cycle && attr(cycle, 'finbank.workspace_id')).toBe(s.workspaceId);
+      expect(await until(() => receiver.spans.some((span) => span.name === 'pix.automatic.execute' && attr(span, 'finbank.correlation_id') === second))).toBe(true);
+      const execute = receiver.spans.find((span) => span.name === 'pix.automatic.execute' && attr(span, 'finbank.correlation_id') === second);
+      const april = await h.db.client.pixAutomaticOccurrence.findFirst({ where: { workspaceId: s.workspaceId, competence: '2027-04' } });
+      expect(execute && { result: attr(execute, 'finbank.result'), operation: attr(execute, 'finbank.operation_id') }).toEqual({ result: 'COMPLETED', operation: april?.operationId });
+      expect(worker.output.some((l) => l.includes('"event":"worker.execution"') && l.includes('"result":"COMPLETED"') && l.includes(second))).toBe(true);
       expect(receiver.services).toContain('finbank-v2-worker');
       expect(worker.output.some((l) => l.includes('"event":"worker.cycle"') && l.includes(correlation) && l.includes(s.workspaceId))).toBe(true);
     } finally {
@@ -191,9 +202,10 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
     for (const secret of [s.receiver.person.email, s.payer.person.email, s.payerKey.value, inject('appDatabaseUrl')]) {
       expect(text).not.toContain(secret);
     }
-    // A ocorrência continua DUE, com o mesmo valor; nenhum dinheiro.
-    const [occurrence] = await h.db.client.pixAutomaticOccurrence.findMany({ where: { workspaceId: s.workspaceId, status: 'DUE' } });
-    expect(occurrence?.amountCents).toBe(1000n);
-    expect(await h.db.client.paymentOperation.count({ where: { workspaceId: s.workspaceId } })).toBe(0);
+    // Três competências pagas uma única vez cada: crédito de 50,00 menos 3 × 10,00 no pagador, 30,00 no recebedor.
+    expect(await completed()).toBe(3);
+    const balance = async (accountId: string) => (await h.db.client.account.findUnique({ where: { id: accountId } }))?.balanceCents;
+    expect([await balance(s.payer.accountId), await balance(s.receiver.accountId)]).toEqual([2000n, 3000n]);
+    expect(await h.db.client.paymentOperation.count({ where: { workspaceId: s.workspaceId, type: 'TRANSFER' } })).toBe(3);
   });
 });

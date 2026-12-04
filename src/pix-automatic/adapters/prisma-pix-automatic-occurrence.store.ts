@@ -14,6 +14,7 @@ import type {
   SyncCounts,
 } from '../application/pix-automatic-occurrence.service.js';
 import { AUTHORIZATION_ACTORS, type AuthorizationRole } from '../domain/authorization.js';
+import { EXECUTION_REJECTIONS } from '../domain/execution.js';
 import {
   type Adjustment,
   type AdjustSnapshot,
@@ -41,18 +42,21 @@ interface OccurrenceRow {
   createdAt: Date;
   statusChangedAt: Date | null;
   amountChangedAt: Date | null;
+  operationId: string | null;
+  rejectionReason: string | null;
 }
 
 const COLUMNS = Prisma.sql`
   o."id"::text AS "id", o."authorization_id"::text AS "authorizationId", o."competence"::text AS "competence",
   to_char(o."due_date", 'YYYY-MM-DD') AS "dueDate", o."amount_cents" AS "amountCents", o."status"::text AS "status",
   o."status_changed_by"::text AS "statusChangedBy", o."created_at" AS "createdAt", o."status_changed_at" AS "statusChangedAt",
-  o."amount_changed_at" AS "amountChangedAt"`;
+  o."amount_changed_at" AS "amountChangedAt", o."operation_id"::text AS "operationId", o."rejection_reason"::text AS "rejectionReason"`;
 
 function toOccurrence(row: OccurrenceRow): StoredOccurrence {
   const status = OCCURRENCE_STATUSES.find((known) => known === row.status);
   const changedBy = row.statusChangedBy === null ? null : AUTHORIZATION_ACTORS.find((known) => known === row.statusChangedBy);
-  if (status === undefined || changedBy === undefined) {
+  const rejectionReason = row.rejectionReason === null ? null : EXECUTION_REJECTIONS.find((known) => known === row.rejectionReason);
+  if (status === undefined || changedBy === undefined || rejectionReason === undefined) {
     throw new IdentityError('ACCESS_CHECK_FAILED');
   }
   return Object.freeze({
@@ -66,6 +70,8 @@ function toOccurrence(row: OccurrenceRow): StoredOccurrence {
     createdAt: row.createdAt,
     statusChangedAt: row.statusChangedAt,
     amountChangedAt: row.amountChangedAt,
+    operationId: row.operationId,
+    rejectionReason,
   });
 }
 

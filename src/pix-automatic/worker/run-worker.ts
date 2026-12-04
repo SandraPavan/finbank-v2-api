@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { EventLog } from '../../observability/log.js';
-import type { CycleReport, PixAutomaticProcessingService } from '../application/pix-automatic-processing.service.js';
+import { type CycleReport, EXECUTION_OUTCOMES, type PixAutomaticProcessingService } from '../application/pix-automatic-processing.service.js';
 
 /** Pedidos de ciclo imediato lidos por sondagem. */
 const WAKE_BATCH = 100;
@@ -34,6 +34,15 @@ function report(log: EventLog, cycle: CycleReport, kind: 'SCHEDULED' | 'WAKE'): 
       log.write('warn', 'worker.cycle_failed', { correlationId: cycle.correlationId, workspaceId: workspace.workspaceId, result: 'FAILED' });
     } else if (workspace.result === 'DONE' && workspace.claimed + workspace.counts.generated + workspace.counts.due + workspace.counts.scheduled > 0) {
       log.write('info', 'worker.cycle', { correlationId: cycle.correlationId, workspaceId: workspace.workspaceId, result: 'DONE', count: workspace.claimed });
+      // Um evento por resultado presente (DEV-057): contagens, sem identificar ocorrência, conta ou cliente.
+      for (const outcome of EXECUTION_OUTCOMES) {
+        if (workspace.outcomes[outcome] > 0) {
+          log.write('info', 'worker.execution', { correlationId: cycle.correlationId, workspaceId: workspace.workspaceId, result: outcome, count: workspace.outcomes[outcome] });
+        }
+      }
+      if (workspace.failed > 0) {
+        log.write('warn', 'worker.execution', { correlationId: cycle.correlationId, workspaceId: workspace.workspaceId, result: 'FAILED', count: workspace.failed });
+      }
     } else {
       log.write('debug', 'worker.cycle', { correlationId: cycle.correlationId, workspaceId: workspace.workspaceId, result: workspace.result, count: 0 });
     }

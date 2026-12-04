@@ -33,7 +33,7 @@ function harness(options: { wake?: WakeRequest[][]; failCycle?: number; stopAfte
       }
       return Promise.resolve({
         correlationId,
-        workspaces: [{ workspaceId: workspaceIds?.[0] ?? WS, result: 'DONE', counts: { generated: 1, due: 0, scheduled: 0 }, claimed: 2, released: 2, stale: 0 }],
+        workspaces: [{ workspaceId: workspaceIds?.[0] ?? WS, result: 'DONE', counts: { generated: 1, due: 0, scheduled: 0 }, claimed: 2, outcomes: { COMPLETED: 1, REJECTED: 1, HELD: 0, NOT_DUE: 0, STALE: 0 }, failed: 0 }],
       });
     },
     consumeWakeRequests: (): Promise<readonly WakeRequest[]> => Promise.resolve(wake.shift() ?? []),
@@ -80,6 +80,12 @@ describe('runWorker', () => {
     expect(events.at(-1)).toBe('worker.stopped');
     const wakeLog = h.log.entries.find((e) => e.event === 'worker.cycle' && e.fields.correlationId === 'corr-rescan-1' && e.fields.workspaceId === WS);
     expect(wakeLog).toMatchObject({ level: 'info', fields: { result: 'DONE', count: 2 } });
+    // Resultados da execução: um evento por resultado presente, só contagens.
+    const executions = h.log.entries.filter((e) => e.event === 'worker.execution' && e.fields.correlationId === 'corr-rescan-1');
+    expect(executions).toEqual([
+      { level: 'info', event: 'worker.execution', fields: { correlationId: 'corr-rescan-1', workspaceId: WS, result: 'COMPLETED', count: 1 } },
+      { level: 'info', event: 'worker.execution', fields: { correlationId: 'corr-rescan-1', workspaceId: WS, result: 'REJECTED', count: 1 } },
+    ]);
   });
 
   it('falha de um ciclo é registrada sem dados e o laço segue', async () => {

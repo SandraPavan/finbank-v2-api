@@ -11,6 +11,7 @@ import {
   LIST_DEFAULT_LIMIT as AUTHORIZATION_LIST_DEFAULT_LIMIT,
   LIST_MAX_LIMIT as AUTHORIZATION_LIST_MAX_LIMIT,
 } from '../pix-automatic/domain/authorization.js';
+import { EXECUTION_REJECTIONS } from '../pix-automatic/domain/execution.js';
 import { OCCURRENCE_STATUSES } from '../pix-automatic/domain/occurrence.js';
 import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
@@ -1411,11 +1412,13 @@ export const OPENAPI_DOCUMENT = {
         dueDate: { ...BUSINESS_DATE, description: 'Dia original de vencimento, ou o último dia do mês sem esse dia' },
         amount: MONEY,
         currency: { type: 'string', enum: ['BRL'] },
-        status: { type: 'string', enum: [...OCCURRENCE_STATUSES], description: 'SCHEDULED antes do vencimento, DUE a partir dele pela data simulada; CANCELLED com a autorização' },
+        status: { type: 'string', enum: [...OCCURRENCE_STATUSES], description: 'SCHEDULED antes do vencimento, DUE a partir dele pela data simulada; CANCELLED com a autorização; COMPLETED paga e REJECTED recusada pelo processamento, ambos terminais' },
         statusChangedBy: { type: ['string', 'null'], enum: [...AUTHORIZATION_ACTORS, null], description: 'SYSTEM na mudança de elegibilidade; a parte que cancelou a autorização; null desde a geração' },
         createdAt: { type: 'string', format: 'date-time' },
         statusChangedAt: { type: ['string', 'null'], format: 'date-time' },
         amountChangedAt: { type: ['string', 'null'], format: 'date-time' },
+        operationId: { type: ['string', 'null'], format: 'uuid', description: 'Operação financeira que pagou a ocorrência (COMPLETED); aparece nos extratos das duas contas como transferência' },
+        rejectionReason: { type: ['string', 'null'], enum: [...EXECUTION_REJECTIONS, null], description: 'Motivo da rejeição (REJECTED); não há nova tentativa' },
       }),
       PixAutomaticOccurrencePage: fields({
         items: { type: 'array', items: { $ref: '#/components/schemas/PixAutomaticOccurrence' } },

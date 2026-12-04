@@ -15,6 +15,7 @@ import {
   parseAmountAdjustment,
   parseOccurrenceListQuery,
 } from '../domain/occurrence.js';
+import type { ExecutionRejection } from '../domain/execution.js';
 import { PixAutomaticAuthorizationError } from './pix-automatic-authorization.service.js';
 
 export interface StoredOccurrence {
@@ -28,6 +29,10 @@ export interface StoredOccurrence {
   readonly createdAt: Date;
   readonly statusChangedAt: Date | null;
   readonly amountChangedAt: Date | null;
+  /** Operação do PaymentExecution que pagou a ocorrência (COMPLETED); null nos demais estados (DEV-057). */
+  readonly operationId: string | null;
+  /** Motivo de negócio da rejeição (REJECTED); null nos demais estados (DEV-057). */
+  readonly rejectionReason: ExecutionRejection | null;
 }
 
 export type AdjustResult =
@@ -78,6 +83,8 @@ export interface OccurrenceView {
   readonly createdAt: string;
   readonly statusChangedAt: string | null;
   readonly amountChangedAt: string | null;
+  readonly operationId: string | null;
+  readonly rejectionReason: ExecutionRejection | null;
 }
 
 export interface OccurrencePage {
@@ -98,6 +105,8 @@ function view(occurrence: StoredOccurrence): OccurrenceView {
     createdAt: occurrence.createdAt.toISOString(),
     statusChangedAt: occurrence.statusChangedAt === null ? null : occurrence.statusChangedAt.toISOString(),
     amountChangedAt: occurrence.amountChangedAt === null ? null : occurrence.amountChangedAt.toISOString(),
+    operationId: occurrence.operationId,
+    rejectionReason: occurrence.rejectionReason,
   });
 }
 

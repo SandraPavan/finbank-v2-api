@@ -1,6 +1,6 @@
 // Processamento do PIX Automático pelo worker (DEV-056), em PostgreSQL real e pelo usuário de execução: ciclo com a
 // mesma sincronização da varredura, reivindicação atômica entre dois workers, lease pelo tempo real e fencing token,
-// revisão do relógio, executor provisório sem dinheiro, pausa por workspace, varredura que acorda o worker,
+// revisão do relógio, executor de teste que só libera (o pagamento é da DEV-057, em execution.spec), pausa por workspace, varredura que acorda o worker,
 // arquivamento, isolamento e restrições do banco. Os ciclos são dirigidos sob demanda, sem esperar o intervalo.
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -11,8 +11,8 @@ import { PrismaPixAutomaticProcessingStore } from '../../../src/pix-automatic/ad
 import {
   type ClaimExecutor,
   type ClaimRequest,
+  type ExecutionOutcome,
   PixAutomaticProcessingService,
-  ProvisionalClaimExecutor,
 } from '../../../src/pix-automatic/application/pix-automatic-processing.service.js';
 import type { Claim } from '../../../src/pix-automatic/domain/processing.js';
 import { runWorker } from '../../../src/pix-automatic/worker/run-worker.js';
@@ -27,9 +27,17 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** Executor que segura a reivindicação (sem liberar), para provar exclusividade e lease. */
 class Holding implements ClaimExecutor {
   readonly claims: Claim[] = [];
-  execute(claim: Claim): Promise<'RELEASED' | 'STALE'> {
+  execute(claim: Claim): Promise<ExecutionOutcome> {
     this.claims.push(claim);
     return Promise.resolve('STALE');
+  }
+}
+
+/** Executor que só libera a reivindicação vigente, para isolar ciclo, reivindicação e lease do pagamento. */
+class Releasing implements ClaimExecutor {
+  constructor(private readonly store: PrismaPixAutomaticProcessingStore) {}
+  async execute(claim: Claim): Promise<ExecutionOutcome> {
+    return (await this.store.release(claim)) ? 'NOT_DUE' : 'STALE';
   }
 }
 
@@ -70,7 +78,7 @@ describe('processamento do PIX Automático pelo worker (PostgreSQL real)', () =>
   };
   const pause = (browser = desk, workspaceId = s.workspaceId) => browser.api('POST', `/facilitator/workspaces/${workspaceId}/scheduler/pause`, {});
   const resume = (browser = desk, workspaceId = s.workspaceId) => browser.api('POST', `/facilitator/workspaces/${workspaceId}/scheduler/resume`, {});
-  const service = (store = storeA, executor: ClaimExecutor = new ProvisionalClaimExecutor(store), workerId = 'worker-a-0001') =>
+  const service = (store = storeA, executor: ClaimExecutor = new Releasing(store), workerId = 'worker-a-0001') =>
     new PixAutomaticProcessingService(store, executor, request(workerId));
 
   beforeAll(async () => {
@@ -107,7 +115,7 @@ describe('processamento do PIX Automático pelo worker (PostgreSQL real)', () =>
       const { revision } = (await desk.api('GET', `/facilitator/workspaces/${s.workspaceId}/clock`)).body as { revision: number };
       const report = await service().runCycle([s.workspaceId], 'corr-ciclo-0001');
       const [result] = report.workspaces;
-      expect(result).toMatchObject({ workspaceId: s.workspaceId, result: 'DONE', claimed: 2, released: 2, stale: 0 });
+      expect(result).toMatchObject({ workspaceId: s.workspaceId, result: 'DONE', claimed: 2, outcomes: { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 2, STALE: 0 }, failed: 0 });
       const rows = await occurrences();
       expect(rows.map((o) => `${o.competence}:${o.status}:${o.amountCents.toString()}`)).toEqual(['2027-02:DUE:1000', '2027-03:DUE:1000', '2027-04:SCHEDULED:1000']);
       const attempts = await claims();
@@ -272,7 +280,7 @@ describe('processamento do PIX Automático pelo worker (PostgreSQL real)', () =>
       expect(audits[0]?.correlationId).toBe(paused.headers['x-correlation-id']);
 
       const back = await service().runCycle([s.workspaceId], 'corr-pausa-0003');
-      expect(back.workspaces[0]).toMatchObject({ result: 'DONE', claimed: 1, released: 1 });
+      expect(back.workspaces[0]).toMatchObject({ result: 'DONE', claimed: 1, outcomes: { NOT_DUE: 1 } });
       const state = await desk.api('GET', `/facilitator/workspaces/${s.workspaceId}/scheduler`);
       expect(state.status).toBe(200);
       expect(Object.keys(state.body).sort()).toEqual(['activeClaims', 'changedAt', 'lastCycleAt', 'paused']);

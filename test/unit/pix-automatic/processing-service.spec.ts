@@ -1,17 +1,18 @@
 // Processamento do PIX Automático com porta falsa (DEV-056): ciclo por workspace, isolamento de falhas, parada,
-// executor provisório, agrupamento dos pedidos da varredura e serviço do facilitador.
+// contagem dos resultados do executor (DEV-057), agrupamento dos pedidos da varredura e serviço do facilitador.
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 import { PixAutomaticAuthorizationError } from '../../../src/pix-automatic/application/pix-automatic-authorization.service.js';
 import type { SyncCounts } from '../../../src/pix-automatic/application/pix-automatic-occurrence.service.js';
 import {
+  type ClaimExecutor,
   type ClaimRequest,
+  type ExecutionOutcome,
   type PauseResult,
   PixAutomaticProcessingService,
   type PixAutomaticProcessingStore,
   PixAutomaticSchedulerService,
   type ProcessingState,
-  ProvisionalClaimExecutor,
   type WakeRequest,
 } from '../../../src/pix-automatic/application/pix-automatic-processing.service.js';
 import { type Claim, isWorkerId, pauseChange, type WorkspaceSkip } from '../../../src/pix-automatic/domain/processing.js';
@@ -59,7 +60,15 @@ function fake(options: {
   return { store, calls, released };
 }
 
-const service = (f: Fake) => new PixAutomaticProcessingService(f.store, new ProvisionalClaimExecutor(f.store), REQUEST);
+/** Executor de teste que só libera: liberada conta como NOT_DUE, token não vigente como STALE. */
+const releasing = (store: PixAutomaticProcessingStore, seen: string[] = []): ClaimExecutor => ({
+  execute: async (claim, correlationId) => {
+    seen.push(correlationId);
+    return (await store.release(claim)) ? 'NOT_DUE' : 'STALE';
+  },
+});
+const service = (f: Fake, executor: ClaimExecutor = releasing(f.store)) => new PixAutomaticProcessingService(f.store, executor, REQUEST);
+const outcomes = (change: Partial<Record<ExecutionOutcome, number>> = {}) => ({ COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, ...change });
 
 describe('domínio do processamento', () => {
   it('identidade do worker: 8 a 64 caracteres seguros', () => {
@@ -79,13 +88,15 @@ describe('domínio do processamento', () => {
 });
 
 describe('PixAutomaticProcessingService.runCycle', () => {
-  it('sincroniza, reivindica e libera cada reivindicação pelo executor provisório, com a correlação do ciclo', async () => {
+  it('sincroniza, reivindica e libera cada reivindicação pelo executor, com a correlação do ciclo', async () => {
     const f = fake();
-    const report = await service(f).runCycle(null, 'corr-cycle-1');
+    const seen: string[] = [];
+    const report = await service(f, releasing(f.store, seen)).runCycle(null, 'corr-cycle-1');
+    expect(seen).toEqual(Array(4).fill('corr-cycle-1'));
     expect(report.correlationId).toBe('corr-cycle-1');
     expect(report.workspaces).toEqual([
-      { workspaceId: WS_A, result: 'DONE', counts: COUNTS, claimed: 2, released: 2, stale: 0 },
-      { workspaceId: WS_B, result: 'DONE', counts: COUNTS, claimed: 2, released: 2, stale: 0 },
+      { workspaceId: WS_A, result: 'DONE', counts: COUNTS, claimed: 2, outcomes: outcomes({ NOT_DUE: 2, STALE: 0 }), failed: 0 },
+      { workspaceId: WS_B, result: 'DONE', counts: COUNTS, claimed: 2, outcomes: outcomes({ NOT_DUE: 2, STALE: 0 }), failed: 0 },
     ]);
     expect(f.calls).toEqual([`sync:${WS_A}:corr-cycle-1`, `claim:${WS_A}:10:corr-cycle-1`, `sync:${WS_B}:corr-cycle-1`, `claim:${WS_B}:10:corr-cycle-1`]);
     expect(f.released.map((c) => c.occurrenceId)).toEqual([`occ-${WS_A}-1`, `occ-${WS_A}-2`, `occ-${WS_B}-1`, `occ-${WS_B}-2`]);
@@ -104,7 +115,7 @@ describe('PixAutomaticProcessingService.runCycle', () => {
     expect(report.workspaces).toEqual([
       { workspaceId: WS_A, result: 'ARCHIVED' },
       { workspaceId: WS_B, result: 'PAUSED' },
-      { workspaceId: WS_C, result: 'DONE', counts: COUNTS, claimed: 0, released: 0, stale: 0 },
+      { workspaceId: WS_C, result: 'DONE', counts: COUNTS, claimed: 0, outcomes: outcomes({ NOT_DUE: 0, STALE: 0 }), failed: 0 },
     ]);
     expect(f.calls.filter((c) => c.startsWith(`claim:${WS_A}`))).toEqual([]);
     expect(f.released).toEqual([]);
@@ -116,14 +127,31 @@ describe('PixAutomaticProcessingService.runCycle', () => {
     const report = await service(f).runCycle(null, 'corr-cycle-3');
     expect(report.workspaces).toEqual([
       { workspaceId: WS_A, result: 'FAILED' },
-      { workspaceId: WS_B, result: 'DONE', counts: COUNTS, claimed: 2, released: 2, stale: 0 },
+      { workspaceId: WS_B, result: 'DONE', counts: COUNTS, claimed: 2, outcomes: outcomes({ NOT_DUE: 2, STALE: 0 }), failed: 0 },
     ]);
   });
 
   it('token não vigente na liberação conta como obsoleto, sem falhar o workspace', async () => {
     const f = fake({ active: [WS_A], release: (claim) => claim.fencingToken !== 2n });
     const report = await service(f).runCycle(null, 'corr-cycle-4');
-    expect(report.workspaces).toEqual([{ workspaceId: WS_A, result: 'DONE', counts: COUNTS, claimed: 2, released: 1, stale: 1 }]);
+    expect(report.workspaces).toEqual([{ workspaceId: WS_A, result: 'DONE', counts: COUNTS, claimed: 2, outcomes: outcomes({ NOT_DUE: 1, STALE: 1 }), failed: 0 }]);
+  });
+
+  it('conta cada resultado do executor por workspace', async () => {
+    const f = fake({ active: [WS_A], claim: (ws) => [1, 2, 3, 4, 5, 6].map((n) => claimOf(ws, n)) });
+    const results: ExecutionOutcome[] = ['COMPLETED', 'COMPLETED', 'REJECTED', 'HELD', 'NOT_DUE', 'STALE'];
+    const report = await service(f, { execute: (claim) => Promise.resolve(results[Number(claim.fencingToken) - 1] ?? 'STALE') }).runCycle(null, 'corr-cycle-6');
+    expect(report.workspaces).toEqual([{ workspaceId: WS_A, result: 'DONE', counts: COUNTS, claimed: 6, outcomes: outcomes({ COMPLETED: 2, REJECTED: 1, HELD: 1, NOT_DUE: 1, STALE: 1 }), failed: 0 }]);
+  });
+
+  it('falha técnica numa reivindicação conta como falha e não interrompe as demais nem o workspace', async () => {
+    const f = fake({ active: [WS_A, WS_B] });
+    const executor: ClaimExecutor = { execute: (claim) => (claim.occurrenceId === `occ-${WS_A}-1` ? Promise.reject(new Error('banco')) : Promise.resolve('COMPLETED')) };
+    const report = await service(f, executor).runCycle(null, 'corr-cycle-7');
+    expect(report.workspaces).toEqual([
+      { workspaceId: WS_A, result: 'DONE', counts: COUNTS, claimed: 2, outcomes: outcomes({ COMPLETED: 1 }), failed: 1 },
+      { workspaceId: WS_B, result: 'DONE', counts: COUNTS, claimed: 2, outcomes: outcomes({ COMPLETED: 2 }), failed: 0 },
+    ]);
   });
 
   it('parada: não começa o próximo workspace, mas conclui as reivindicações já feitas', async () => {

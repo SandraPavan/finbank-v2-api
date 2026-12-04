@@ -20,7 +20,7 @@ const access: WorkspaceAccess = { identityId: ME, workspaceId: '44444444-4444-44
 
 const stored = (id: string, due: string): StoredOccurrence => ({
   id, authorizationId: AUTH, competence: due.slice(0, 7), dueDate: parseBusinessDate(due), amountCents: 8_990n, status: 'SCHEDULED',
-  statusChangedBy: null, createdAt: new Date('2026-12-03T10:00:00.000Z'), statusChangedAt: null, amountChangedAt: null,
+  statusChangedBy: null, createdAt: new Date('2026-12-03T10:00:00.000Z'), statusChangedAt: null, amountChangedAt: null, operationId: null, rejectionReason: null,
 });
 
 function service(options: { party?: boolean; adjust?: (rule: (s: AdjustSnapshot) => unknown) => AdjustResult; rescan?: RescanResult } = {}) {
