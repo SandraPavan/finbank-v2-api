@@ -132,9 +132,12 @@ export class PrismaPixKeyStore implements PixKeyStore {
           return { kind: state };
         }
         await lockOwner(tx, access.identityId);
+        // A linha é travada antes do UPDATE (a mesma trava dele, sem bloquear referências por chave estrangeira): se uma
+        // confirmação de PIX a estiver usando, a espera acontece aqui e o instante da exclusão é o de depois da espera.
         const [found] = await tx.$queryRaw<KeyRow[]>`
           SELECT ${KEY_COLUMNS} FROM "pix_key"
-           WHERE "id" = ${keyId}::uuid AND "workspace_id" = ${access.workspaceId}::uuid AND "identity_id" = ${access.identityId}::uuid`;
+           WHERE "id" = ${keyId}::uuid AND "workspace_id" = ${access.workspaceId}::uuid AND "identity_id" = ${access.identityId}::uuid
+             FOR NO KEY UPDATE`;
         if (found === undefined) {
           return { kind: 'NOT_FOUND' };
         }

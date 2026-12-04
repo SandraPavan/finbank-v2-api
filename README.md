@@ -499,7 +499,7 @@ Transferência simulada entre contas da mesma turma, pelo próprio cliente. Tudo
 - **Confirmação numa transação só:**
   - **Revalidações:** pagador e turma conferidos de novo, sob uma trava consultiva por pagador.
   - **Repetição:** devolvida antes das regras.
-  - **Chave:** travada com `FOR SHARE`, o ponto de decisão diante de uma exclusão concorrente.
+  - **Chave:** travada com `FOR SHARE`, o ponto de decisão diante de uma exclusão concorrente. A exclusão trava a mesma linha (`FOR NO KEY UPDATE`) antes de gravar: espera a confirmação terminar e registra o instante de depois da espera, sempre posterior ao da intenção que esperou.
   - **Execução:** pelo PaymentExecution (`transferWithin`, `TRANSFER` com modalidade `PIX_KEY`), até um `SAVEPOINT`.
   - **Recusa do núcleo:** desfaz a operação que ele registrou (`ROLLBACK TO SAVEPOINT`).
   - **Gravação:** a intenção (tabela `pix_payment`, só inserção) e a auditoria `PIX_PAYMENT_CONFIRM`.

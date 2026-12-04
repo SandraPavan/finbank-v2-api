@@ -235,5 +235,39 @@ describe('PIX por chave no PostgreSQL real', () => {
       }
       expect([...outcomes].every((o) => o === 'COMPLETED' || o === 'RECIPIENT_CHANGED')).toBe(true);
     });
+
+    it('exclusão que espera a trava de uma confirmação registra o instante depois da espera', async () => {
+      const keys = new PrismaPixKeyStore(h.app.client);
+      const s = await kit.scenario({ password: null });
+      let released = 0;
+      let removal: ReturnType<PrismaPixKeyStore['delete']> | undefined;
+      // A transação do teste faz o papel da confirmação: trava a chave como ela (FOR SHARE) e só libera depois que a
+      // exclusão estiver de fato esperando por essa trava.
+      await h.db.client.$transaction(async (tx) => {
+        const [holder] = await tx.$queryRaw<{ xid: string }[]>`SELECT txid_current()::text AS "xid"`;
+        const xid = holder?.xid ?? '';
+        await tx.$queryRaw`SELECT 1 FROM "pix_key" WHERE "id" = ${s.key.id}::uuid FOR SHARE`;
+        removal = keys.delete(accessOf(s.payee.person), s.key.id, 'corr-pix-0003');
+        const deadline = Date.now() + 4_000;
+        for (;;) {
+          const [lock] = await h.db.client.$queryRaw<{ waiting: number }[]>`
+            SELECT count(*)::int AS "waiting" FROM pg_locks WHERE "locktype" = 'transactionid' AND NOT "granted" AND "transactionid"::text = ${xid}`;
+          if ((lock?.waiting ?? 0) > 0) {
+            break;
+          }
+          if (Date.now() > deadline) {
+            throw new Error('a exclusão não chegou a esperar pela trava');
+          }
+          await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+        }
+        await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+        const [now] = await tx.$queryRaw<{ at: Date }[]>`SELECT clock_timestamp() AS "at"`;
+        released = now?.at.getTime() ?? Number.POSITIVE_INFINITY;
+      }, { timeout: 10_000 });
+      const result = await removal;
+      expect(result?.kind).toBe('DELETED');
+      const key = await h.db.client.pixKey.findUniqueOrThrow({ where: { id: s.key.id } });
+      expect(key.deletedAt?.getTime() ?? 0).toBeGreaterThanOrEqual(released);
+    });
   });
 });
