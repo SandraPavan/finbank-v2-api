@@ -7,7 +7,7 @@ import { InvalidConfigError, loadAppConfig, loadMetricExportConfig } from '../..
 import { loadWorkerConfig } from '../../../src/config/worker-config.js';
 import {
   countEducationalCredit, countIntegrityRefusal, countOutboxDelivery, countPersistenceFailure, countPixAutomaticExecution, countPixPayment, countRetry,
-  countWorkerCycle, countWorkspacePreparation, INSTRUMENTS, METER_NAME, recordHttpRequest, setBacklog,
+  countWorkerCycle, countWorkspacePreparation, INSTRUMENTS, METER_NAME, recordHttpRequest, setBacklog, startProcessMetrics,
 } from '../../../src/observability/metrics.js';
 import { metricViews } from '../../../src/start-telemetry.js';
 
@@ -75,6 +75,20 @@ describe('métricas com o SDK e as views do preload', () => {
     expect(points(all, 'finbank.backlog').map((p) => [p.attributes['finbank.queue'], p.value]).sort()).toEqual([['OCCURRENCE_DUE', 3], ['OCCURRENCE_SUSPENDED', 1], ['OUTBOX_PENDING', 2], ['OUTBOX_RETRY', 0]]);
     const age = points(all, 'finbank.worker.last_cycle_age')[0]?.value;
     expect(typeof age === 'number' && age >= 0 && age < 5).toBe(true);
+  });
+
+  it('processo (DEV-064): memória e CPU sem atributos, presentes desde a partida', async () => {
+    startProcessMetrics();
+    const all = await collected();
+    const memory = points(all, 'finbank.process.memory');
+    const cpu = points(all, 'finbank.process.cpu.time');
+    expect(memory).toHaveLength(1);
+    expect(cpu).toHaveLength(1);
+    expect([memory[0]?.attributes, cpu[0]?.attributes]).toEqual([{}, {}]);
+    expect(typeof memory[0]?.value === 'number' && memory[0].value > 1_000_000).toBe(true);
+    expect(typeof cpu[0]?.value === 'number' && cpu[0].value > 0).toBe(true);
+    expect(all.find((m) => m.descriptor.name === 'finbank.process.memory')?.descriptor.unit).toBe('By');
+    expect(all.find((m) => m.descriptor.name === 'finbank.process.cpu.time')?.descriptor.unit).toBe('s');
   });
 
   it('atributo fora da lista e medidores das instrumentações automáticas são descartados', async () => {

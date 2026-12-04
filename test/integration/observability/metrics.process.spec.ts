@@ -97,6 +97,10 @@ describe('métricas da API no build real (processo filho, PostgreSQL real)', () 
     const receiver = new MetricsReceiver();
     const api = await startApi(await receiver.start());
     try {
+      // Processo (DEV-064): já no primeiro envio, antes de qualquer pedido, a memória e a CPU (sinal de vida).
+      expect(await until(() => receiver.bodies.length > 0, 25_000)).toBe(true);
+      expect(receiver.points(API).map((p) => p.name).sort()).toEqual(['finbank.process.cpu.time', 'finbank.process.memory']);
+      expect(receiver.points(API).every((p) => Object.keys(p.attributes).length === 0 && p.value > 0)).toBe(true);
       const c = await kit.classroom();
       const desk = await kit.deskOf(c.workspaceId);
       const facilitator = new Browser(api.url);

@@ -23,6 +23,8 @@ export const INSTRUMENTS = {
   'finbank.worker.cycles': ['finbank.result'],
   'finbank.worker.last_cycle_age': [],
   'finbank.backlog': ['finbank.queue'],
+  'finbank.process.memory': [],
+  'finbank.process.cpu.time': [],
 } as const satisfies Record<string, readonly string[]>;
 export type InstrumentName = keyof typeof INSTRUMENTS;
 
@@ -50,7 +52,7 @@ const observed: { lastCycleAt: number | null; backlog: Partial<Record<BacklogQue
 interface Instruments {
   readonly meter: Meter;
   readonly httpDuration: Histogram;
-  readonly counters: Readonly<Record<Exclude<InstrumentName, 'finbank.http.server.request.duration' | 'finbank.worker.last_cycle_age' | 'finbank.backlog'>, Counter>>;
+  readonly counters: Readonly<Record<Exclude<InstrumentName, 'finbank.http.server.request.duration' | 'finbank.worker.last_cycle_age' | 'finbank.backlog' | 'finbank.process.memory' | 'finbank.process.cpu.time'>, Counter>>;
 }
 
 let cache: { provider: unknown; instruments: Instruments } | null = null;
@@ -87,6 +89,15 @@ function instruments(): Instruments {
     for (const [queue, value] of Object.entries(observed.backlog)) {
       result.observe(value, { 'finbank.queue': queue });
     }
+  });
+  // Processo (DEV-064): memória residente e CPU do próprio Node.js, sem atributos. Enviados a cada envio desde a
+  // partida, servem também de sinal de vida do serviço no dashboard (sem envio recente, o painel mostra "sem dados").
+  meter.createObservableGauge('finbank.process.memory', { unit: 'By', description: 'Memória residente do processo' }).addCallback((result) => {
+    result.observe(process.memoryUsage.rss());
+  });
+  meter.createObservableCounter('finbank.process.cpu.time', { unit: 's', description: 'Tempo de CPU do processo (usuário e sistema)' }).addCallback((result) => {
+    const usage = process.cpuUsage();
+    result.observe((usage.user + usage.system) / 1e6);
   });
   cache = { provider, instruments: created };
   return created;
@@ -152,5 +163,11 @@ export function countWorkerCycle(result: 'DONE' | 'FAILED'): void {
 /** Totais das filas, lidos pelo worker; os gauges informam o último valor. */
 export function setBacklog(backlog: Readonly<Record<BacklogQueue, number>>): void {
   observed.backlog = { ...backlog };
+  safely(() => instruments());
+}
+
+/** Registra os instrumentos logo na partida (chamado pelo preload depois de ligar o SDK): memória e CPU do processo
+ * passam a ser enviados mesmo antes da primeira operação. */
+export function startProcessMetrics(): void {
   safely(() => instruments());
 }

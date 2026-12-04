@@ -163,9 +163,12 @@ Com `METRIC_EXPORTER=otlp`, a API e o worker enviam métricas por OTLP ao Collec
 | `finbank.worker.cycles` | contador | resultado |
 | `finbank.worker.last_cycle_age` (s) | gauge | — |
 | `finbank.backlog` | gauge | fila (`OCCURRENCE_DUE`, `OCCURRENCE_SUSPENDED`, `OUTBOX_PENDING`, `OUTBOX_RETRY`), somada em todas as turmas |
+| `finbank.process.memory` (bytes) | gauge | — (memória residente do processo; DEV-064) |
+| `finbank.process.cpu.time` (s) | contador | — (CPU do processo, usuário e sistema; DEV-064) |
 
 - **Cardinalidade:** cada instrumento aceita só os atributos da sua lista (`src/observability/metrics.ts`), de conjuntos fechados; o preload transforma a lista em views do SDK, que descartam qualquer outro atributo. Valor fora do formato restrito vira `OTHER`. Nunca turma, cliente, pagamento, trace, chave PIX, e-mail ou valor. As instrumentações automáticas de HTTP e `pg` não medem (medidor no-op e views de descarte).
 - **Onde se mede:** nos adaptadores, junto do resultado já anotado nos traces, depois da transação; no log de acesso HTTP; no laço do worker. Repetição idempotente não conta de novo. Domínio, aplicação e PaymentExecution não medem (teste de arquitetura).
+- **Processo e sinal de vida (DEV-064):** memória e CPU são registradas pelo preload logo na partida e enviadas a cada 15 s, mesmo sem operações; o dashboard da stack usa a chegada delas para mostrar "sem dados" quando o serviço para.
 - **Filas:** o worker lê os totais a cada ciclo agendado, só com as métricas ligadas (consulta agregada, só leitura).
 - **Falha:** envio periódico e assíncrono, 2 s por envio; Collector fora do ar, lento ou com erro não muda respostas, saldos, lançamentos, auditoria nem logs. Métrica não substitui ledger, auditoria nem reconciliação.
 - **Testes:** `test/unit/observability/metrics.spec.ts` (lista, descarte, configuração), `test/integration/observability/metrics.process.spec.ts` (build real, receptor local, PostgreSQL real: contadores contra operações reais, varredura de identificadores, três falhas do destino) e o teste de métricas em `test/integration/pix-automatic/worker.process.spec.ts`.
