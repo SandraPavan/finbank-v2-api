@@ -86,9 +86,11 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
 | `TRACE_EXPORTER` | `none` | `none` ou `otlp`. Com `none`, os traces só correlacionam os logs e nada é enviado |
 | `TRACE_OTLP_ENDPOINT` | — | Obrigatória com `otlp`: URL `http(s)` para a própria máquina (`localhost`, `127.0.0.1`, `[::1]`) ou para um serviço interno do ambiente (nome sem ponto, como `otel-collector`). Destino externo, IP de rede ou credencial na URL encerram com código 1 |
 | `TRACE_SAMPLE_RATIO` | `1` | De 0 a 1 (até quatro casas): fração de traces novos amostrados quando há exportação |
+| `LOG_EXPORTER` | `none` | `none` ou `otlp`. Com `otlp`, cada linha de log também vai ao Collector do ambiente (DEV-062); a saída padrão não muda |
+| `LOG_OTLP_ENDPOINT` | — | Obrigatória com `otlp`, com as mesmas regras de `TRACE_OTLP_ENDPOINT` (por exemplo `http://otel-collector:4318/v1/logs`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` ou `silent` (desliga); nível mínimo dos logs estruturados. Inválido encerra com código 1 |
 
-O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as três `TRACE_*` e as variáveis abaixo. Valor fora do limite encerra com código 1, sem ecoar o valor.
+O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as três `TRACE_*`, as duas `LOG_*` de exportação e as variáveis abaixo. Valor fora do limite encerra com código 1, sem ecoar o valor.
 
 | Variável | Padrão | Regra |
 |---|---|---|
@@ -118,7 +120,7 @@ Uma linha JSON por evento na saída padrão, sem dependência nova (`src/observa
 - **Módulos sem log:** os módulos de domínio não registram (teste de arquitetura); o controller só anota o resultado na requisição e a fronteira HTTP escreve.
 - **Falha:** a escrita nunca lança exceção para quem registra; a linha de acesso sai depois da resposta. Com o destino falhando, operações, saldos e auditoria não mudam.
 - **Testes:** as suítes rodam com `LOG_LEVEL=silent`; `test/integration/observability/` liga os logs e varre a saída.
-- **Retenção e coleta:** só a saída padrão; coleta, retenção e painéis vêm com a stack de observabilidade.
+- **Retenção e coleta:** a saída padrão é sempre a fonte. Com `LOG_EXPORTER=otlp`, a mesma linha vai também ao Collector (seção seguinte); retenção na stack de observabilidade do `finbank-v2-infra`.
 
 ## Traces com OpenTelemetry (DEV-047)
 
@@ -131,7 +133,15 @@ Uma linha JSON por evento na saída padrão, sem dependência nova (`src/observa
 - **Logs:** o log de acesso traz `traceId` e `spanId` do span de servidor.
 - **Exportação:** desligada por padrão. Com `TRACE_EXPORTER=otlp`, envio em lote e assíncrono (`BatchSpanProcessor`, limite técnico de 2 s por envio) para o Collector do próprio ambiente; exporter fora do ar, lento ou com erro não muda respostas, saldos, lançamentos nem auditoria. Amostragem `ParentBased(TraceIdRatio(TRACE_SAMPLE_RATIO))`.
 - **Testes:** `test/unit/observability/tracing.spec.ts` (filtro, spans de domínio, configuração) e `test/integration/observability/traces.process.spec.ts` (build real num processo filho, com receptor OTLP local em `127.0.0.1` e PostgreSQL real).
-- **Coleta e painéis:** o Collector, o Tempo e o Grafana vêm com a stack de observabilidade.
+- **Coleta e painéis:** o Collector, o Tempo e o Grafana vêm com a stack de observabilidade do `finbank-v2-infra` (DEV-062).
+
+## Cópia dos logs por OTLP (DEV-062)
+
+Com `LOG_EXPORTER=otlp`, a API e o worker enviam cada linha de log também ao Collector do próprio ambiente (`@opentelemetry/sdk-logs` 3.1.1 e `@opentelemetry/exporter-logs-otlp-http` 0.301.2, carregados pelo preload de telemetria). Padrão desligado.
+
+- **Mesmo conteúdo:** o corpo do registro é exatamente a linha JSON da saída padrão, depois da lista de permissão (`src/observability/otlp-logs.ts`, chamado pelo `JsonLog`). Nenhum campo novo; único atributo `level`, para índice de baixa cardinalidade. O recurso traz só `service.name` e o ambiente; o `traceId` vem do contexto ativo.
+- **Falha:** envio em lote e assíncrono (`BatchLogRecordProcessor`, fila de 2048 registros, 2 s por envio). Collector fora do ar, lento ou com erro não muda respostas, saldos, lançamentos, auditoria nem a saída padrão; registros que não couberem na fila são descartados.
+- **Testes:** `test/unit/observability/otlp-logs.spec.ts` (corpo, atributo, trace, falha e configuração) e `test/integration/observability/logs.process.spec.ts` (build real num processo filho, receptor OTLP local em `127.0.0.1`, PostgreSQL real, varredura de segredos no que foi enviado e as três falhas do destino).
 
 ## Persistência
 

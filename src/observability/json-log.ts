@@ -1,3 +1,4 @@
+import { mirrorLog } from './otlp-logs.js';
 import { type EventLog, type LogEvent, type LogFields, type LogLevel, NUMBER_FIELDS, type Severity, TEXT_FIELDS } from './log.js';
 
 /** Destino de uma linha já serializada; nos testes, um coletor. */
@@ -69,7 +70,10 @@ export class JsonLog implements EventLog {
           entry[name] = value;
         }
       }
-      this.sink(`${JSON.stringify(entry)}\n`);
+      const line = JSON.stringify(entry);
+      this.sink(`${line}\n`);
+      // Mesma linha para o Collector, só quando a cópia por OTLP está ligada (DEV-062).
+      mirrorLog(level, line);
     } catch {
       // Falha de observabilidade nunca muda o resultado de quem registrou (OBS-011).
     }

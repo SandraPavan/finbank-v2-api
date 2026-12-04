@@ -48,6 +48,8 @@ export interface AppConfig {
   readonly logLevel: LogLevel;
   /** Traces (DEV-047): exportação desligada por padrão. */
   readonly trace: TraceConfig;
+  /** Cópia dos logs por OTLP (DEV-062): desligada por padrão. */
+  readonly logExport: LogExportConfig;
 }
 
 export interface TraceConfig {
@@ -56,6 +58,12 @@ export interface TraceConfig {
   readonly endpoint: string | null;
   /** Fração de traces novos amostrados quando há exportação, de 0 a 1. */
   readonly sampleRatio: number;
+}
+
+export interface LogExportConfig {
+  readonly exporter: 'none' | 'otlp';
+  /** Só com `otlp`: Collector do próprio ambiente (loopback ou nome de serviço sem ponto). */
+  readonly endpoint: string | null;
 }
 
 export class InvalidConfigError extends Error {
@@ -80,6 +88,7 @@ export function loadAppConfig(env: Readonly<Record<string, string | undefined>>)
     educationalCredit: parseCreditLimits(env),
     logLevel: parseLogLevel(env['LOG_LEVEL']),
     trace: loadTraceConfig(env),
+    logExport: loadLogExportConfig(env),
   };
 }
 
@@ -140,31 +149,48 @@ const SERVICE_NAME = /^[a-z][a-z0-9-]{0,62}$/;
  * não há provedor, credencial nem domínio público aceitos. A mensagem de erro nunca repete o valor recebido.
  */
 export function loadTraceConfig(env: Readonly<Record<string, string | undefined>>): TraceConfig {
-  const exporter = env['TRACE_EXPORTER'] ?? 'none';
-  if (exporter !== 'none' && exporter !== 'otlp') {
-    throw new InvalidConfigError('TRACE_EXPORTER', "deve ser 'none' ou 'otlp'");
-  }
+  const exporter = parseExporter('TRACE_EXPORTER', env['TRACE_EXPORTER']);
   const rawRatio = env['TRACE_SAMPLE_RATIO'];
   const sampleRatio = rawRatio === undefined ? 1 : /^(0(\.[0-9]{1,4})?|1(\.0{1,4})?)$/.test(rawRatio) ? Number(rawRatio) : Number.NaN;
   if (Number.isNaN(sampleRatio)) {
     throw new InvalidConfigError('TRACE_SAMPLE_RATIO', 'deve ser um número de 0 a 1, com até quatro casas');
   }
   const rawEndpoint = env['TRACE_OTLP_ENDPOINT'];
-  if (exporter === 'none') {
-    return { exporter, endpoint: null, sampleRatio };
+  return { exporter, endpoint: exporter === 'none' ? null : otlpEndpoint('TRACE_OTLP_ENDPOINT', rawEndpoint), sampleRatio };
+}
+
+/**
+ * Cópia dos logs por OTLP (DEV-062), lida pelo preload de telemetria: mesmas regras de destino dos traces. Os registros
+ * enviados são os mesmos da saída padrão, já filtrados pela lista de permissão.
+ */
+export function loadLogExportConfig(env: Readonly<Record<string, string | undefined>>): LogExportConfig {
+  const exporter = parseExporter('LOG_EXPORTER', env['LOG_EXPORTER']);
+  const rawEndpoint = env['LOG_OTLP_ENDPOINT'];
+  return { exporter, endpoint: exporter === 'none' ? null : otlpEndpoint('LOG_OTLP_ENDPOINT', rawEndpoint) };
+}
+
+function parseExporter(variable: string, raw: string | undefined): 'none' | 'otlp' {
+  const exporter = raw ?? 'none';
+  if (exporter !== 'none' && exporter !== 'otlp') {
+    throw new InvalidConfigError(variable, "deve ser 'none' ou 'otlp'");
   }
+  return exporter;
+}
+
+/** URL http(s) para a própria máquina ou para um serviço interno, sem credencial; a recusa não repete o valor. */
+function otlpEndpoint(variable: string, raw: string | undefined): string {
   const expectation = 'deve ser uma URL http(s) para a própria máquina ou para um serviço interno do ambiente (nome sem ponto)';
   let url: URL;
   try {
-    url = new URL(rawEndpoint ?? '');
+    url = new URL(raw ?? '');
   } catch {
-    throw new InvalidConfigError('TRACE_OTLP_ENDPOINT', expectation);
+    throw new InvalidConfigError(variable, expectation);
   }
   const local = LOCAL_HOSTS.has(url.hostname) || SERVICE_NAME.test(url.hostname);
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !local || url.username !== '' || url.password !== '') {
-    throw new InvalidConfigError('TRACE_OTLP_ENDPOINT', expectation);
+    throw new InvalidConfigError(variable, expectation);
   }
-  return { exporter, endpoint: url.toString(), sampleRatio };
+  return url.toString();
 }
 
 export function parseLogLevel(raw: string | undefined): LogLevel {
