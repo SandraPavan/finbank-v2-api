@@ -222,6 +222,7 @@ describe('arquitetura da autorização', () => {
       'br-code/http/br-code.controller.ts',
       'education/http/educational-config.controller.ts',
       'enrollment/http/enrollment.controller.ts',
+      'notifications/http/notification.controller.ts',
       'onboarding/http/onboarding-administration.controller.ts',
       'onboarding/http/onboarding.controller.ts',
       'pix-automatic/http/pix-automatic-authorization.controller.ts',
@@ -583,6 +584,7 @@ describe('arquitetura do pagamento PIX', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-payment/') && imports(f.text).some((s) => /\/pix-payment\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'app.module.ts', 'br-code/application/br-code.service.ts', 'br-code/br-code.module.ts', 'br-code/domain/br-code.ts', 'http/openapi.ts',
+      'notifications/application/notification.service.ts',
       'pix-automatic/application/pix-automatic-authorization.service.ts', 'pix-automatic/application/pix-automatic-occurrence.service.ts',
       'pix-automatic/domain/authorization.ts', 'pix-automatic/domain/occurrence.ts',
     ]);
@@ -630,7 +632,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
     for (const file of module.filter((f) => /^pix-automatic\/(domain|application)\//.test(f.path))) {
       for (const spec of imports(file.text)) {
         expect(spec, file.path).toMatch(
-          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/(authorization|occurrence)\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^node:crypto$/,
+          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/(authorization|occurrence)\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^\.\.\/\.\.\/shared\/failure-class\.js$|^node:crypto$/,
         );
       }
       expect(file.text, file.path).not.toMatch(/new Date\(\)|Date\.now|console\.|Logger/);
@@ -803,6 +805,7 @@ describe('arquitetura dos logs (DEV-046)', () => {
     const users = files.filter((f) => imports(f.text).some((s) => /\/observability\/tracing\.js$|^@opentelemetry\//.test(s)) && !f.path.startsWith('observability/')).map((f) => f.path).sort();
     expect(users).toEqual([
       'access/http/access.guard.ts', 'authentication/http/authentication.controller.ts', 'br-code/http/br-code.controller.ts', 'http/access-log.ts',
+      'notifications/adapters/prisma-notification.store.ts', 'notifications/adapters/prisma-outbox-delivery.store.ts',
       'payment-execution/adapters/prisma-payment-execution.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
@@ -827,5 +830,77 @@ describe('arquitetura dos logs (DEV-046)', () => {
         expect(spec, file.path).toMatch(/^\.\/|^@nestjs\/common$|^@opentelemetry\/(api|sdk-trace)$/);
       }
     }
+  });
+});
+
+describe('arquitetura das notificações e da outbox (DEV-059)', () => {
+  const module = files.filter((f) => f.path.startsWith('notifications/'));
+
+  it('encontra os arquivos do módulo (sanidade do teste)', () => {
+    expect(module.map((f) => f.path).sort()).toEqual([
+      'notifications/adapters/insert-outbox-event.ts',
+      'notifications/adapters/prisma-notification.store.ts',
+      'notifications/adapters/prisma-outbox-delivery.store.ts',
+      'notifications/application/notification.service.ts',
+      'notifications/application/outbox-delivery.service.ts',
+      'notifications/domain/delivery.ts',
+      'notifications/domain/events.ts',
+      'notifications/http/notification.controller.ts',
+      'notifications/notifications.module.ts',
+    ]);
+  });
+
+  it('domínio e aplicação sem NestJS, Prisma, HTTP, adaptadores ou relógio real', () => {
+    for (const file of module.filter((f) => /^notifications\/(domain|application)\//.test(f.path))) {
+      for (const spec of imports(file.text)) {
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+\.js$|^\.\.\/\.\.\/shared\/failure-class\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$/);
+      }
+      expect(file.text, file.path).not.toMatch(/new Date\(\)|Date\.now|console\.|Logger/);
+    }
+  });
+
+  it('nada no módulo escreve saldo, ledger, operação ou estado de domínio; evento nunca vira comando de pagamento', () => {
+    for (const file of module) {
+      expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
+      expect(file.text, file.path).not.toMatch(/balance_cents|ledger_entry|payment_operation|UPDATE "pix_automatic|INSERT INTO "pix_automatic/);
+      expect(imports(file.text).join(' '), file.path).not.toMatch(/payment-execution|pix-automatic|reconciliation|education/);
+    }
+    // Na tabela de eventos, a entrega só muda o estado da entrega.
+    const delivery = module.find((f) => f.path.endsWith('prisma-outbox-delivery.store.ts'))?.text ?? '';
+    expect([...delivery.matchAll(/UPDATE "([a-z_]+)"/g)].map((m) => m[1])).toEqual(['outbox_event', 'outbox_event', 'outbox_event']);
+    expect(delivery).toMatch(/FOR UPDATE SKIP LOCKED/);
+    expect(delivery).toMatch(/ON CONFLICT \("event_id", "identity_id"\) DO NOTHING/);
+  });
+
+  it('só os adaptadores do PIX Automático gravam eventos, e só por insertOutboxEvent; só a raiz e o worker compõem o módulo', () => {
+    const users = files.filter((f) => !f.path.startsWith('notifications/') && imports(f.text).some((s) => /\/notifications\//.test(s)));
+    expect(users.map((f) => f.path).sort()).toEqual([
+      'app.module.ts', 'config/worker-config.ts', 'http/openapi.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts', 'worker.ts',
+    ]);
+    for (const user of users.filter((f) => f.path.startsWith('pix-automatic/'))) {
+      expect(imports(user.text).filter((s) => s.includes('notifications')).sort(), user.path).toEqual(
+        user.path.endsWith('execution.store.ts')
+          ? ['../../notifications/adapters/insert-outbox-event.js', '../../notifications/domain/events.js']
+          : ['../../notifications/adapters/insert-outbox-event.js'],
+      );
+    }
+    expect(files.filter((f) => /INSERT INTO "outbox_event"/.test(f.text)).map((f) => f.path)).toEqual(['notifications/adapters/insert-outbox-event.ts']);
+    expect(files.filter((f) => /INSERT INTO "notification"/.test(f.text)).map((f) => f.path)).toEqual(['notifications/adapters/prisma-outbox-delivery.store.ts']);
+  });
+
+  it('suspensão técnica (D63): o registro da falha no executor não grava evento', () => {
+    const executor = files.find((f) => f.path === 'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts')?.text ?? '';
+    const recordFailure = executor.slice(executor.indexOf('private async recordFailure('), executor.indexOf('private async guard<'));
+    expect(recordFailure.length).toBeGreaterThan(0);
+    expect(recordFailure).not.toMatch(/insertOutboxEvent/);
+    const processing = files.find((f) => f.path === 'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts')?.text ?? '';
+    expect(processing).not.toMatch(/insertOutboxEvent/);
+  });
+
+  it('a classificação de falhas é compartilhada, sem dependências', () => {
+    const shared = files.find((f) => f.path === 'shared/failure-class.ts')?.text ?? '';
+    expect(imports(shared)).toEqual([]);
   });
 });

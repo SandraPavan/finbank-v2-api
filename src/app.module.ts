@@ -13,6 +13,7 @@ import { HttpModule } from './http/http.module.js';
 import { IdentityModule } from './identity/identity.module.js';
 import { JsonLog } from './observability/json-log.js';
 import type { EventLog } from './observability/log.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { ObservabilityModule } from './observability/observability.module.js';
 import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PaymentExecutionModule } from './payment-execution/payment-execution.module.js';
@@ -42,6 +43,7 @@ export class AppModule {
         HealthModule,
         HttpModule,
         IdentityModule,
+        NotificationsModule,
         ObservabilityModule.forRoot(log),
         OnboardingModule.forRoot(authentication, config),
         PaymentExecutionModule,

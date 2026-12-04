@@ -1,6 +1,7 @@
 // Laço do worker de PIX Automático (DEV-056): ciclo completo a cada intervalo e, entre ciclos, sondagem curta dos
 // pedidos de ciclo imediato da varredura (D50). Sem HTTP. O sinal de parada impede novos workspaces e novos ciclos; o
-// que já foi reivindicado é concluído antes de sair. Tempo e espera injetáveis para os testes.
+// que já foi reivindicado é concluído antes de sair. Desde a DEV-059, a cada volta também entrega um lote da outbox
+// (notificações), inclusive com turmas pausadas. Tempo e espera injetáveis para os testes.
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { EventLog } from '../../observability/log.js';
@@ -18,6 +19,8 @@ export interface WorkerLoopOptions {
   readonly now?: () => number;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly newCorrelationId?: () => string;
+  /** Entrega de um lote da outbox (DEV-059): contagens por resultado. Falha é registrada e o laço segue. */
+  readonly deliver?: () => Promise<{ readonly outcomes: Readonly<Record<string, number>> }>;
 }
 
 async function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -84,6 +87,18 @@ export async function runWorker(service: PixAutomaticProcessingService, options:
         }
       } catch (error) {
         options.log.write('error', 'worker.cycle_failed', { context: 'WAKE', result: 'FAILED', errorType: error instanceof Error ? error.name : 'unknown' });
+      }
+    }
+    if (options.deliver !== undefined && !shouldStop()) {
+      try {
+        const delivered = await options.deliver();
+        for (const [result, count] of Object.entries(delivered.outcomes)) {
+          if (count > 0) {
+            options.log.write(result === 'PROCESSED' ? 'info' : 'warn', 'worker.outbox', { result, count });
+          }
+        }
+      } catch (error) {
+        options.log.write('error', 'worker.outbox', { result: 'FAILED_BATCH', errorType: error instanceof Error ? error.name : 'unknown' });
       }
     }
     if (!signal.aborted) {

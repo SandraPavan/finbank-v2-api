@@ -1,4 +1,4 @@
-// Worker de PIX Automático (DEV-056; execução pelo PaymentExecution desde a DEV-057): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
+// Worker de PIX Automático (DEV-056; execução pelo PaymentExecution desde a DEV-057; entrega da outbox desde a DEV-059): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
 // de uso da API. Partida: `node --import ./dist/telemetry-worker.js dist/worker.js`. Conecta pelo usuário de execução.
 // SIGTERM ou SIGINT: não começa trabalho novo, conclui o que já reivindicou e fecha a conexão.
 import { randomBytes } from 'node:crypto';
@@ -6,6 +6,8 @@ import { InvalidConfigError } from './config/app-config.js';
 import { loadWorkerConfig } from './config/worker-config.js';
 import { JsonLog, WORKER_SERVICE } from './observability/json-log.js';
 import { DatabaseUnavailableError } from './persistence/database-errors.js';
+import { PrismaOutboxDeliveryStore } from './notifications/adapters/prisma-outbox-delivery.store.js';
+import { OutboxDeliveryService } from './notifications/application/outbox-delivery.service.js';
 import { PrismaService } from './persistence/prisma.service.js';
 import { PrismaPixAutomaticExecutor } from './pix-automatic/adapters/prisma-pix-automatic-execution.store.js';
 import { PrismaPixAutomaticProcessingStore } from './pix-automatic/adapters/prisma-pix-automatic-processing.store.js';
@@ -32,7 +34,8 @@ async function start(): Promise<void> {
       leaseSeconds: config.leaseSeconds,
       windowSeconds: config.recovery.windowSeconds,
     });
-    await runWorker(service, { cycleMs: config.cycleSeconds * 1_000, wakePollMs: config.wakePollMs, log, heartbeat: heartbeatWriter() }, stop.signal);
+    const outbox = new OutboxDeliveryService(new PrismaOutboxDeliveryStore(prisma.client), { batch: config.outbox.batch, policy: config.outbox.policy });
+    await runWorker(service, { cycleMs: config.cycleSeconds * 1_000, wakePollMs: config.wakePollMs, log, heartbeat: heartbeatWriter(), deliver: () => outbox.deliver() }, stop.signal);
   } finally {
     await prisma.onModuleDestroy();
   }

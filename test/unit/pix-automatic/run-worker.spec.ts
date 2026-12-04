@@ -96,6 +96,25 @@ describe('runWorker', () => {
     expect(failed).toEqual({ level: 'error', event: 'worker.cycle_failed', fields: { correlationId: 'corr-cycle-1', context: 'SCHEDULED', result: 'FAILED', errorType: 'TypeError' } });
   });
 
+  it('entrega da outbox (DEV-059) a cada volta: contagens presentes no log; falha do lote registrada sem derrubar o laço', async () => {
+    const controller = new AbortController();
+    const log = new Collect();
+    let calls = 0;
+    const service = { runCycle: () => Promise.resolve({ correlationId: 'corr-cycle-x', workspaces: [] }), consumeWakeRequests: () => Promise.resolve([]) } as unknown as PixAutomaticProcessingService;
+    const deliver = () => {
+      calls += 1;
+      return calls === 2 ? Promise.reject(new TypeError('falha')) : Promise.resolve({ outcomes: { PROCESSED: calls === 1 ? 4 : 0, RETRY_WAIT: calls === 1 ? 1 : 0, FAILED: 0 } });
+    };
+    let sleeps = 0;
+    await runWorker(service, { cycleMs: 60_000, wakePollMs: 10, log, deliver, sleep: () => Promise.resolve(void (++sleeps >= 3 && controller.abort())) }, controller.signal);
+    expect(calls).toBe(3);
+    expect(log.entries.filter((e) => e.event === 'worker.outbox')).toEqual([
+      { level: 'info', event: 'worker.outbox', fields: { result: 'PROCESSED', count: 4 } },
+      { level: 'warn', event: 'worker.outbox', fields: { result: 'RETRY_WAIT', count: 1 } },
+      { level: 'error', event: 'worker.outbox', fields: { result: 'FAILED_BATCH', errorType: 'TypeError' } },
+    ]);
+  });
+
   it('sinal de parada antes da partida: nenhum ciclo', async () => {
     const controller = new AbortController();
     controller.abort();

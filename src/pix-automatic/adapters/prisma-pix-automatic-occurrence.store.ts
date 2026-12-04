@@ -1,4 +1,5 @@
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
+import { insertOutboxEventsOnce, UPCOMING_EVENT_TYPE } from '../../notifications/adapters/insert-outbox-event.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
@@ -194,6 +195,7 @@ export async function syncOccurrencesWithin(
       });
     }
   }
+  await remindUpcomingWithin(tx, workspaceId, clock.date, correlationId, authorizationId);
   if (authorizationId !== null) {
     // Recém-aprovada: as ocorrências já nascem com a elegibilidade da data vigente.
     return { generated, due: 0, scheduled: 0 };
@@ -205,6 +207,32 @@ export async function syncOccurrencesWithin(
     UPDATE "pix_automatic_occurrence" SET "status" = 'SCHEDULED', "status_changed_by" = 'SYSTEM'
      WHERE "workspace_id" = ${workspaceId}::uuid AND "status" = 'DUE' AND "due_date" > ${clock.date}::date`;
   return { generated, due, scheduled };
+}
+
+/**
+ * Aviso prévio (DEV-059, D61): uma vez por ocorrência ainda não terminal, quando a data simulada chega à véspera do
+ * vencimento ou depois (salto do relógio). O retrocesso não gera outro: um fato por tipo e ocorrência na outbox.
+ * `NOT IN` (aggregate_id não nulo): os avisos já gravados são lidos uma vez, sem depender das estatísticas da tabela
+ * logo depois de um salto longo.
+ */
+async function remindUpcomingWithin(tx: Tx, workspaceId: string, today: BusinessDate, correlationId: string, authorizationId: string | null): Promise<void> {
+  const scope = authorizationId === null ? Prisma.empty : Prisma.sql`AND o."authorization_id" = ${authorizationId}::uuid`;
+  const upcoming = await tx.$queryRaw<{ id: string; authorizationId: string; competence: string; dueDate: string; amountCents: bigint; payerId: string; receiverId: string }[]>`
+    SELECT o."id"::text AS "id", o."authorization_id"::text AS "authorizationId", o."competence", to_char(o."due_date", 'YYYY-MM-DD') AS "dueDate",
+           o."amount_cents" AS "amountCents", a."payer_identity_id"::text AS "payerId", a."receiver_identity_id"::text AS "receiverId"
+      FROM "pix_automatic_occurrence" o
+      JOIN "pix_automatic_authorization" a ON a."id" = o."authorization_id" AND a."workspace_id" = o."workspace_id"
+     WHERE o."workspace_id" = ${workspaceId}::uuid AND o."status" IN ('SCHEDULED', 'DUE') AND o."due_date" <= ${today}::date + 1 ${scope}
+       AND o."id" NOT IN (SELECT e."aggregate_id" FROM "outbox_event" e
+                           WHERE e."workspace_id" = ${workspaceId}::uuid AND e."event_type" = ${UPCOMING_EVENT_TYPE})
+     ORDER BY o."due_date", o."id"`;
+  await insertOutboxEventsOnce(tx, workspaceId, upcoming.map((row) => ({
+    type: 'OCCURRENCE_UPCOMING' as const,
+    occurrence: {
+      authorizationId: row.authorizationId, payerIdentityId: row.payerId, receiverIdentityId: row.receiverId,
+      occurrenceId: row.id, competence: row.competence, dueDate: row.dueDate, amountCents: row.amountCents,
+    },
+  })), correlationId);
 }
 
 /** Cancelamento da autorização (§21; D46): as ocorrências ainda não processadas são canceladas na mesma transação. */

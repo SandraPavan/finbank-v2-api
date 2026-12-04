@@ -11,6 +11,15 @@ describe('loadWorkerConfig', () => {
     expect(config).toMatchObject({ cycleSeconds: 30, leaseSeconds: 60, claimBatch: 50, wakePollMs: 1_000, environment: 'SHARED', logLevel: 'info' });
     // Recuperação (DEV-058, D58): 3 tentativas, 60 s, 300 s e janela de 24 h.
     expect(config.recovery).toEqual({ attempts: 3, firstDelaySeconds: 60, nextDelaySeconds: 300, windowSeconds: 86_400 });
+    // Outbox (DEV-059): lote de 100, 5 tentativas e espera inicial de 30 s.
+    expect(config.outbox).toEqual({ batch: 100, policy: { attempts: 5, retrySeconds: 30 } });
+  });
+
+  it('aceita os limites da outbox', () => {
+    expect(loadWorkerConfig({ DATABASE_URL: VALID_DB, WORKER_OUTBOX_BATCH: '1', WORKER_OUTBOX_ATTEMPTS: '1', WORKER_OUTBOX_RETRY_SECONDS: '1' }).outbox)
+      .toEqual({ batch: 1, policy: { attempts: 1, retrySeconds: 1 } });
+    expect(loadWorkerConfig({ DATABASE_URL: VALID_DB, WORKER_OUTBOX_BATCH: '500', WORKER_OUTBOX_ATTEMPTS: '20', WORKER_OUTBOX_RETRY_SECONDS: '3600' }).outbox)
+      .toEqual({ batch: 500, policy: { attempts: 20, retrySeconds: 3_600 } });
   });
 
   it('aceita os limites da recuperação', () => {
@@ -35,6 +44,8 @@ describe('loadWorkerConfig', () => {
     ['WORKER_RETRY_ATTEMPTS', '0'], ['WORKER_RETRY_ATTEMPTS', '11'],
     ['WORKER_RETRY_FIRST_DELAY_SECONDS', '0'], ['WORKER_RETRY_FIRST_DELAY_SECONDS', '3601'],
     ['WORKER_RETRY_NEXT_DELAY_SECONDS', '0'], ['WORKER_RETRY_NEXT_DELAY_SECONDS', '86401'],
+    ['WORKER_OUTBOX_BATCH', '0'], ['WORKER_OUTBOX_BATCH', '501'], ['WORKER_OUTBOX_ATTEMPTS', '0'], ['WORKER_OUTBOX_ATTEMPTS', '21'],
+    ['WORKER_OUTBOX_RETRY_SECONDS', '0'], ['WORKER_OUTBOX_RETRY_SECONDS', '3601'],
     ['WORKER_RECOVERY_WINDOW_SECONDS', '59'], ['WORKER_RECOVERY_WINDOW_SECONDS', '604801'], ['WORKER_RECOVERY_WINDOW_SECONDS', '1e5'],
   ])('recusa %s=%j sem ecoar o valor', (name, value) => {
     let error: unknown;

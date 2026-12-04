@@ -6,6 +6,8 @@
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { IdentityError } from '../../identity/domain/errors.js';
+import { insertOutboxEvent } from '../../notifications/adapters/insert-outbox-event.js';
+import type { OccurrenceFacts } from '../../notifications/domain/events.js';
 import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { operationExistsWithin, transferWithin } from '../../payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionError } from '../../payment-execution/domain/errors.js';
@@ -110,8 +112,9 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
     await lockClockShared(tx, workspaceId);
     const clock = await todayIn(tx, workspaceId);
     // Autorização em modo compartilhado: o cancelamento (exclusivo) espera o compromisso ou é visto por ele.
-    const [authorization] = await tx.$queryRaw<{ status: string; endDate: string | null; limit: bigint | null; payerAccountId: string; receiverAccountId: string; payerStatus: string; receiverStatus: string }[]>`
-      SELECT a."status"::text AS "status", to_char(a."end_date", 'YYYY-MM-DD') AS "endDate", a."approved_limit_cents" AS "limit",
+    const [authorization] = await tx.$queryRaw<{ id: string; status: string; endDate: string | null; limit: bigint | null; payerId: string; receiverId: string; payerAccountId: string; receiverAccountId: string; payerStatus: string; receiverStatus: string }[]>`
+      SELECT a."id"::text AS "id", a."status"::text AS "status", to_char(a."end_date", 'YYYY-MM-DD') AS "endDate", a."approved_limit_cents" AS "limit",
+             a."payer_identity_id"::text AS "payerId", a."receiver_identity_id"::text AS "receiverId",
              a."payer_account_id"::text AS "payerAccountId", a."receiver_account_id"::text AS "receiverAccountId",
              p."status"::text AS "payerStatus", r."status"::text AS "receiverStatus"
         FROM "pix_automatic_authorization" a
@@ -120,8 +123,8 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
        WHERE a."workspace_id" = ${workspaceId}::uuid
          AND a."id" = (SELECT o."authorization_id" FROM "pix_automatic_occurrence" o WHERE o."id" = ${claim.occurrenceId}::uuid AND o."workspace_id" = ${workspaceId}::uuid)
          FOR SHARE OF a`;
-    const [occurrence] = await tx.$queryRaw<{ status: string; dueDate: string; amountCents: bigint }[]>`
-      SELECT "status"::text AS "status", to_char("due_date", 'YYYY-MM-DD') AS "dueDate", "amount_cents" AS "amountCents"
+    const [occurrence] = await tx.$queryRaw<{ status: string; competence: string; dueDate: string; amountCents: bigint }[]>`
+      SELECT "status"::text AS "status", "competence", to_char("due_date", 'YYYY-MM-DD') AS "dueDate", "amount_cents" AS "amountCents"
         FROM "pix_automatic_occurrence" WHERE "id" = ${claim.occurrenceId}::uuid AND "workspace_id" = ${workspaceId}::uuid
          FOR UPDATE`;
     // Fencing: só a reivindicação vigente, com o mesmo token e o lease ainda válido, compromete.
@@ -160,8 +163,13 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
       await closeSeriesWithin(tx, claim);
       return { outcome: 'NOT_DUE' };
     }
+    // Fatos do evento de resultado (DEV-059), gravado só na transação que confirma o resultado.
+    const facts: OccurrenceFacts = {
+      authorizationId: authorization.id, payerIdentityId: authorization.payerId, receiverIdentityId: authorization.receiverId,
+      occurrenceId: claim.occurrenceId, competence: occurrence.competence, dueDate: occurrence.dueDate, amountCents: occurrence.amountCents,
+    };
     if (decision.kind === 'REJECT') {
-      return this.reject(tx, claim, decision.reason, clock.revision, correlationId);
+      return this.reject(tx, claim, decision.reason, clock.revision, facts, correlationId);
     }
     const operationKey = executionOperationKey(claim.occurrenceId);
     // Conferência antes do núcleo (§22.2): com a transação única, uma operação com a chave desta ocorrência ainda DUE
@@ -195,7 +203,7 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
         await closeSeriesWithin(tx, claim);
         return { outcome: 'HELD' };
       }
-      return this.reject(tx, claim, refusal.reason, clock.revision, correlationId);
+      return this.reject(tx, claim, refusal.reason, clock.revision, facts, correlationId);
     }
     await tx.$executeRaw`
       UPDATE "pix_automatic_occurrence"
@@ -212,10 +220,12 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
       changed: true,
       correlationId,
     });
+    // Evento de conclusão na transação do pagamento: só existe com a ocorrência COMPLETED confirmada.
+    await insertOutboxEvent(tx, workspaceId, { type: 'OCCURRENCE_COMPLETED', occurrence: facts }, correlationId);
     return { outcome: 'COMPLETED', operationId };
   }
 
-  private async reject(tx: Tx, claim: Claim, reason: ExecutionRejection, revision: number, correlationId: string): Promise<Result> {
+  private async reject(tx: Tx, claim: Claim, reason: ExecutionRejection, revision: number, facts: OccurrenceFacts, correlationId: string): Promise<Result> {
     await tx.$executeRaw`
       UPDATE "pix_automatic_occurrence"
          SET "status" = 'REJECTED', "status_changed_by" = 'SYSTEM', "rejection_reason" = ${reason}::"pix_automatic_rejection", "result_clock_revision" = ${revision}::int
@@ -231,6 +241,7 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
       changed: true,
       correlationId,
     });
+    await insertOutboxEvent(tx, claim.workspaceId, { type: 'OCCURRENCE_REJECTED', occurrence: facts, rejectionReason: reason }, correlationId);
     return { outcome: 'REJECTED', reason };
   }
 

@@ -5,7 +5,7 @@ export const LOG_LEVELS = ['debug', 'info', 'warn', 'error', 'silent'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 export type Severity = Exclude<LogLevel, 'silent'>;
 
-export const LOG_EVENTS = ['http.request', 'http.unexpected_error', 'health.database', 'app.started', 'app.start_failed', 'nest.log', 'worker.started', 'worker.cycle', 'worker.cycle_failed', 'worker.execution', 'worker.stopped'] as const;
+export const LOG_EVENTS = ['http.request', 'http.unexpected_error', 'health.database', 'app.started', 'app.start_failed', 'nest.log', 'worker.started', 'worker.cycle', 'worker.cycle_failed', 'worker.execution', 'worker.outbox', 'worker.stopped'] as const;
 export type LogEvent = (typeof LOG_EVENTS)[number];
 
 /** Campos opcionais permitidos. Nada além deles sai no log. */

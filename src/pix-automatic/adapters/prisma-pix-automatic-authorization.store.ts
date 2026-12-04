@@ -1,4 +1,5 @@
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
+import { insertOutboxEvent } from '../../notifications/adapters/insert-outbox-event.js';
 import type { AuditOperation } from '../../audit/domain/audit.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { IdentityError } from '../../identity/domain/errors.js';
@@ -123,8 +124,9 @@ async function readAuthorization(tx: Tx, access: WorkspaceAccess, id: string): P
  * auditoria do sistema. A regra é a do domínio. Retroceder não expira nada nem reativa terminais.
  */
 export async function expireAuthorizationsWithin(tx: Tx, workspaceId: string, today: BusinessDate, correlationId: string): Promise<number> {
-  const candidates = await tx.$queryRaw<{ id: string; status: string; startDate: string; endDate: string | null }[]>`
-    SELECT "id"::text AS "id", "status"::text AS "status", to_char("start_date", 'YYYY-MM-DD') AS "startDate", to_char("end_date", 'YYYY-MM-DD') AS "endDate"
+  const candidates = await tx.$queryRaw<{ id: string; status: string; startDate: string; endDate: string | null; payerId: string; receiverId: string }[]>`
+    SELECT "id"::text AS "id", "status"::text AS "status", to_char("start_date", 'YYYY-MM-DD') AS "startDate", to_char("end_date", 'YYYY-MM-DD') AS "endDate",
+           "payer_identity_id"::text AS "payerId", "receiver_identity_id"::text AS "receiverId"
       FROM "pix_automatic_authorization"
      WHERE "workspace_id" = ${workspaceId}::uuid AND "status" IN ('PENDING', 'ACTIVE')
      ORDER BY "id"
@@ -146,6 +148,8 @@ export async function expireAuthorizationsWithin(tx: Tx, workspaceId: string, to
       changed: true,
       correlationId,
     });
+    // Evento na mesma transação do relógio (DEV-059): o recebedor é avisado da expiração (D62).
+    await insertOutboxEvent(tx, workspaceId, { type: 'AUTHORIZATION_EXPIRED', parties: { authorizationId: row.id, payerIdentityId: row.payerId, receiverIdentityId: row.receiverId } }, correlationId);
   }
   return expiring.length;
 }
@@ -279,6 +283,8 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
           changed: true,
           correlationId,
         });
+        // Evento na mesma transação (DEV-059): o pagador é avisado da solicitação (D62). A repetição idempotente não grava.
+        await insertOutboxEvent(tx, access.workspaceId, { type: 'AUTHORIZATION_REQUESTED', parties: { authorizationId: created.id, payerIdentityId: key.ownerId, receiverIdentityId: access.identityId } }, correlationId);
         return { kind: 'RECORDED', authorization: await readAuthorization(tx, access, created.id), replayed: false };
       }, TRANSACTION),
     );
@@ -300,10 +306,10 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
         // A trava do relógio vem antes da linha: a mudança do relógio trava a data e depois as linhas que expira.
         await lockClockShared(tx, access.workspaceId);
         const [row] = await tx.$queryRaw<{
-          receiverId: string; status: string; statusChangedBy: string | null; defaultAmountCents: bigint; suggestedLimitCents: bigint;
+          receiverId: string; payerId: string; status: string; statusChangedBy: string | null; defaultAmountCents: bigint; suggestedLimitCents: bigint;
           approvedLimitCents: bigint | null; startDate: string; payerAccountStatus: string;
         }[]>`
-          SELECT z."receiver_identity_id"::text AS "receiverId", z."status"::text AS "status", z."status_changed_by"::text AS "statusChangedBy",
+          SELECT z."receiver_identity_id"::text AS "receiverId", z."payer_identity_id"::text AS "payerId", z."status"::text AS "status", z."status_changed_by"::text AS "statusChangedBy",
                  z."default_amount_cents" AS "defaultAmountCents", z."suggested_limit_cents" AS "suggestedLimitCents",
                  z."approved_limit_cents" AS "approvedLimitCents", to_char(z."start_date", 'YYYY-MM-DD') AS "startDate",
                  pa."status"::text AS "payerAccountStatus"
@@ -352,6 +358,15 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
           changed: true,
           correlationId,
         });
+        // Evento na mesma transação (DEV-059): aprovação e rejeição ao recebedor; cancelamento à outra parte (D62).
+        const parties = { authorizationId, payerIdentityId: row.payerId, receiverIdentityId: row.receiverId };
+        if (decision.status === 'ACTIVE') {
+          await insertOutboxEvent(tx, access.workspaceId, { type: 'AUTHORIZATION_APPROVED', parties }, correlationId);
+        } else if (decision.status === 'REJECTED') {
+          await insertOutboxEvent(tx, access.workspaceId, { type: 'AUTHORIZATION_REJECTED', parties }, correlationId);
+        } else if (decision.status === 'CANCELLED') {
+          await insertOutboxEvent(tx, access.workspaceId, { type: 'AUTHORIZATION_CANCELLED', parties, actor: decision.actor }, correlationId);
+        }
         // Efeitos nas ocorrências, na mesma transação (DEV-055): a aprovação gera as competências; o cancelamento
         // cancela as ainda não processadas (D46).
         if (decision.status === 'ACTIVE') {

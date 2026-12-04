@@ -53,6 +53,9 @@ describe('migrações Prisma em banco descartável', () => {
         'enum OnboardingStatus',
         'enum OperationType',
         'enum PaymentModality',
+        'enum NotificationType',
+        'enum OutboxFailureClass',
+        'enum OutboxStatus',
         'enum PixAutomaticActor',
         'enum PixAutomaticFailureClass',
         'enum PixAutomaticOccurrenceStatus',
@@ -78,6 +81,8 @@ describe('migrações Prisma em banco descartável', () => {
         'model LedgerEntry',
         'model OnboardingPolicyRevision',
         'model OnboardingRequest',
+        'model Notification',
+        'model OutboxEvent',
         'model PasswordCredential',
         'model PaymentOperation',
         'model PixAutomaticAuthorization',
@@ -138,6 +143,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261217000000_pix_automatic_processing', finished: true },
       { migration_name: '20261218000000_pix_automatic_execution', finished: true },
       { migration_name: '20261219000000_pix_automatic_recovery', finished: true },
+      { migration_name: '20261220000000_outbox_notifications', finished: true },
     ]);
   });
 
@@ -146,7 +152,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(31);
+    expect(rows[0]?.total).toBe(32);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -176,8 +182,10 @@ describe('migrações Prisma em banco descartável', () => {
       'educational_credit',
       'integrity_hold',
       'ledger_entry',
+      'notification',
       'onboarding_policy_revision',
       'onboarding_request',
+      'outbox_event',
       'password_credential',
       'payment_operation',
       'pix_automatic_authorization',
@@ -222,6 +230,7 @@ describe('migrações Prisma em banco descartável', () => {
       'educational_credit_shape',
       'integrity_hold_shape',
       'ledger_entry_amount_nonzero',
+      'notification_shape',
       'onboarding_policy_revision_number',
       'onboarding_request_cpf_format',
       'onboarding_request_dates',
@@ -231,6 +240,7 @@ describe('migrações Prisma em banco descartável', () => {
       'onboarding_request_password_hash_format',
       'onboarding_request_phone_format',
       'onboarding_request_status_credential',
+      'outbox_event_shape',
       'password_credential_hash_format',
       'payment_operation_amount_positive',
       'payment_operation_distinct_accounts',
@@ -287,11 +297,15 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'ledger_entry_balanced', deferred: true },
       { tgname: 'ledger_entry_immutable', deferred: false },
       { tgname: 'ledger_entry_no_truncate', deferred: false },
+      { tgname: 'notification_lifecycle', deferred: false },
+      { tgname: 'notification_no_truncate', deferred: false },
       { tgname: 'onboarding_policy_revision_immutable', deferred: false },
       { tgname: 'onboarding_policy_revision_no_truncate', deferred: false },
       { tgname: 'onboarding_request_decision_once', deferred: false },
       { tgname: 'onboarding_request_no_delete', deferred: false },
       { tgname: 'onboarding_request_no_truncate', deferred: false },
+      { tgname: 'outbox_event_lifecycle', deferred: false },
+      { tgname: 'outbox_event_no_truncate', deferred: false },
       { tgname: 'password_credential_creation', deferred: false },
       { tgname: 'payment_operation_balanced', deferred: true },
       { tgname: 'payment_operation_credit_direction', deferred: false },

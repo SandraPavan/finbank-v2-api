@@ -140,6 +140,15 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
     expect(text).not.toContain('987654');
   });
 
+  it('outbox (DEV-059) fora do limite: sai com 1, sem ecoar o valor', async () => {
+    const worker = startWorker({ DATABASE_URL: inject('appDatabaseUrl'), WORKER_OUTBOX_BATCH: '876543' }, temp);
+    const code = await new Promise<number | null>((done) => worker.child.once('exit', done));
+    expect(code).toBe(1);
+    const text = `${worker.output.join('\n')}${worker.errors()}`;
+    expect(text).toContain('WORKER_OUTBOX_BATCH');
+    expect(text).not.toContain('876543');
+  });
+
   it('sobe, bate, processa o pedido da varredura com a correlação dela, sobrevive ao exportador falhando e para com SIGTERM', async () => {
     const receiver = new Receiver();
     const endpoint = await receiver.start();
@@ -176,6 +185,12 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
       // Primeiro ciclo (partida): paga a ocorrência DUE de fevereiro e libera a reivindicação.
       expect(await until(async () => (await completed()) === 1)).toBe(true);
       expect(await h.db.client.pixAutomaticClaim.count({ where: { workspaceId: s.workspaceId, releasedAt: null } })).toBe(0);
+      // Outbox (DEV-059): o próprio laço entrega os eventos da turma; a conclusão chega às duas partes.
+      expect(await until(async () => (await h.db.client.outboxEvent.count({ where: { workspaceId: s.workspaceId, status: { not: 'PROCESSED' } } })) === 0)).toBe(true);
+      expect((await h.db.client.notification.findMany({ where: { workspaceId: s.workspaceId, type: 'OCCURRENCE_COMPLETED' } })).map((n) => n.identityId).sort())
+        .toEqual([s.payer.person.id, s.receiver.person.id].sort());
+      expect(await until(() => worker.output.some((l) => l.includes('"event":"worker.outbox"') && l.includes('"result":"PROCESSED"')))).toBe(true);
+      expect(await until(() => receiver.spans.some((span) => span.name === 'outbox.deliver' && attr(span, 'finbank.workspace_id') === s.workspaceId && attr(span, 'finbank.result') === 'PROCESSED'))).toBe(true);
 
       // O exportador falha: o processamento segue igual (março vence e é pago pelo ciclo pedido pela varredura).
       receiver.mode = 'error';

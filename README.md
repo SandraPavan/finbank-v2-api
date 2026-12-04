@@ -100,6 +100,9 @@ O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as tr
 | `WORKER_RETRY_FIRST_DELAY_SECONDS` | `60` | Inteiro de 1 a 3600: espera depois da primeira falha técnica, pelo tempo real do banco |
 | `WORKER_RETRY_NEXT_DELAY_SECONDS` | `300` | Inteiro de 1 a 86400: espera depois da segunda falha e das seguintes |
 | `WORKER_RECOVERY_WINDOW_SECONDS` | `86400` | Inteiro de 60 a 604800: janela de recuperação, contada da primeira falha da série |
+| `WORKER_OUTBOX_BATCH` | `100` | Inteiro de 1 a 500: eventos da outbox entregues por volta do laço |
+| `WORKER_OUTBOX_ATTEMPTS` | `5` | Inteiro de 1 a 20: tentativas de entrega de um evento antes de `FAILED` |
+| `WORKER_OUTBOX_RETRY_SECONDS` | `30` | Inteiro de 1 a 3600: espera base da nova entrega, dobrada a cada falha, até 3600 s |
 
 ## Logs estruturados (DEV-046)
 
@@ -655,6 +658,17 @@ Falha técnica na transação de compromisso (banco indisponível, contenção, 
 - **Regras sobre a suspensa (D60):** cancelamento encerra normalmente; ajuste de valor é aceito; retrocesso do relógio devolve a `SCHEDULED` sem tirar a suspensão, que só o facilitador levanta.
 - **Consultas (D59):** a listagem do facilitador ganha `recovery` (série, tentativas, classe da última falha, instantes, próxima tentativa, suspensão e motivo `EXHAUSTED`/`PERMANENT`/`WINDOW`; `null` se nunca falhou). As partes não veem nada novo.
 - **Banco (`20261219000000_pix_automatic_recovery`):** `pix_automatic_retry`, uma linha por ocorrência, com forma por CHECK e gatilho de ciclo de vida: começa na primeira falha de ocorrência `DUE`; falha soma um; encerramento zera; suspensão só pela janela sem outra mudança; série suspensa só muda por nova série; instantes pelo banco; próxima tentativa sempre no futuro; ocorrência e workspace imutáveis; sem remoção nem `TRUNCATE`. O usuário de execução tem `INSERT` e `UPDATE` só nas colunas usadas.
+
+## Outbox e notificações do PIX Automático (DEV-059)
+
+Fatos do PIX Automático viram eventos internos gravados na **mesma transação** do fato (`outbox_event`): se a transação for desfeita, o evento também é. O worker os entrega como notificações aos clientes; a notificação é consequência de um fato persistido, nunca fonte de verdade financeira, e a entrega não toca saldo, ledger nem estado de domínio.
+
+- **Eventos (versão 1):** `pix.authorization.requested`, `.approved`, `.rejected`, `.cancelled` (com o autor), `.expired`; `pix.occurrence.upcoming`, `.completed`, `.rejected` (com o motivo). Envelope: tipo, versão, agregado, correlação da requisição ou do ciclo, instante pelo banco e dados só com identificadores, competência, vencimento e valor em centavos (texto). Sem nome, e-mail, CPF ou chave. Um fato por tipo e agregado (unicidade no banco); repetição idempotente da solicitação não grava outro.
+- **Destinatários:** solicitação e aviso prévio ao pagador; aprovação, rejeição e expiração ao recebedor; cancelamento à outra parte; pagamento concluído e rejeitado às duas. Falha técnica, nova tentativa e suspensão não notificam clientes.
+- **Aviso prévio:** uma vez por ocorrência ainda não terminal, quando a data simulada chega à véspera do vencimento ou depois (na aprovação, no relógio e na varredura). Salto do relógio avisa as que faltam; retrocesso não gera outro.
+- **Entrega:** a cada volta do laço do worker, um lote por transação com `FOR UPDATE SKIP LOCKED` (dois workers não entregam o mesmo evento; worker interrompido desfaz o lote e o evento volta a ficar disponível) e cada evento num savepoint: as notificações (`ON CONFLICT` por evento e destinatário) e o `PROCESSED` são confirmados juntos. Falha transitória: `RETRY_WAIT` com espera `WORKER_OUTBOX_RETRY_SECONDS × 2^(n−1)`, até 3600 s; permanente ou última tentativa: `FAILED`, com a classe neutra. Log `worker.outbox` (resultado e contagem) e span `outbox.deliver`. Reprocessar `FAILED` e política de retenção não fazem parte desta versão.
+- **Rotas do cliente (sessão de cliente; workspace e identidade pelo vínculo validado):** `GET /api/v1/notifications` (mais recentes primeiro; `unread=true`, `limit` 1 a 100, padrão 20, `cursor` opaco; valor formatado a partir de centavos), `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{notificationId}/read` (idempotente: repetir devolve o mesmo `readAt`) e `POST /api/v1/notifications/read-all` (`{ updated }`), POST com corpo vazio ou `{}`. Notificação de outro cliente ou de outra turma: 404; facilitador 403; sem sessão 401; entrada inválida 400. Span `notification.read`.
+- **Banco (`20261220000000_outbox_notifications`):** `outbox_event` e `notification` com forma por CHECK e gatilhos: evento nasce `PENDING`, envelope imutável, estados finais imutáveis, nova tentativa só no futuro; notificação só para cliente do workspace, só `read_at` muda e uma vez; sem remoção nem `TRUNCATE`. O usuário de execução tem `INSERT` e `UPDATE` só nas colunas usadas.
 
 ## Relógio simulado (DEV-025)
 

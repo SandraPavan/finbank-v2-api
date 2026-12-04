@@ -1,6 +1,7 @@
 // Configuração do worker de PIX Automático (DEV-056), validada na partida. Os valores iniciais vêm do v0.9.3 §22.2 e são
 // configuráveis (N7). Mensagens de erro nunca trazem o valor recebido.
 import type { LogLevel } from '../observability/log.js';
+import type { DeliveryPolicy } from '../notifications/domain/delivery.js';
 import type { RecoveryPolicy } from '../pix-automatic/domain/recovery.js';
 import { InvalidConfigError, loadTraceConfig, parseDatabaseUrl, parseEnvironmentKind, parseLogLevel, type TraceConfig } from './app-config.js';
 
@@ -12,6 +13,9 @@ export const DEFAULT_WORKER_RETRY_ATTEMPTS = 3;
 export const DEFAULT_WORKER_RETRY_FIRST_DELAY_SECONDS = 60;
 export const DEFAULT_WORKER_RETRY_NEXT_DELAY_SECONDS = 300;
 export const DEFAULT_WORKER_RECOVERY_WINDOW_SECONDS = 86_400;
+export const DEFAULT_WORKER_OUTBOX_BATCH = 100;
+export const DEFAULT_WORKER_OUTBOX_ATTEMPTS = 5;
+export const DEFAULT_WORKER_OUTBOX_RETRY_SECONDS = 30;
 
 export interface WorkerConfig {
   readonly databaseUrl: string;
@@ -28,6 +32,8 @@ export interface WorkerConfig {
   readonly wakePollMs: number;
   /** Série de tentativas técnicas (DEV-058, D58): tentativas, intervalos e janela pelo tempo real. */
   readonly recovery: RecoveryPolicy;
+  /** Entrega da outbox (DEV-059): eventos por lote, tentativas e espera inicial (dobra a cada falha, até 1 h). */
+  readonly outbox: { readonly batch: number; readonly policy: DeliveryPolicy };
 }
 
 function bounded(variable: string, raw: string | undefined, fallback: number, min: number, max: number): number {
@@ -56,6 +62,13 @@ export function loadWorkerConfig(env: Readonly<Record<string, string | undefined
       firstDelaySeconds: bounded('WORKER_RETRY_FIRST_DELAY_SECONDS', env['WORKER_RETRY_FIRST_DELAY_SECONDS'], DEFAULT_WORKER_RETRY_FIRST_DELAY_SECONDS, 1, 3_600),
       nextDelaySeconds: bounded('WORKER_RETRY_NEXT_DELAY_SECONDS', env['WORKER_RETRY_NEXT_DELAY_SECONDS'], DEFAULT_WORKER_RETRY_NEXT_DELAY_SECONDS, 1, 86_400),
       windowSeconds: bounded('WORKER_RECOVERY_WINDOW_SECONDS', env['WORKER_RECOVERY_WINDOW_SECONDS'], DEFAULT_WORKER_RECOVERY_WINDOW_SECONDS, 60, 604_800),
+    },
+    outbox: {
+      batch: bounded('WORKER_OUTBOX_BATCH', env['WORKER_OUTBOX_BATCH'], DEFAULT_WORKER_OUTBOX_BATCH, 1, 500),
+      policy: {
+        attempts: bounded('WORKER_OUTBOX_ATTEMPTS', env['WORKER_OUTBOX_ATTEMPTS'], DEFAULT_WORKER_OUTBOX_ATTEMPTS, 1, 20),
+        retrySeconds: bounded('WORKER_OUTBOX_RETRY_SECONDS', env['WORKER_OUTBOX_RETRY_SECONDS'], DEFAULT_WORKER_OUTBOX_RETRY_SECONDS, 1, 3_600),
+      },
     },
   };
 }

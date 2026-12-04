@@ -14,6 +14,8 @@ import {
 import { EXECUTION_REJECTIONS } from '../pix-automatic/domain/execution.js';
 import { OCCURRENCE_STATUSES } from '../pix-automatic/domain/occurrence.js';
 import { FAILURE_CLASSES, SUSPENSION_REASONS } from '../pix-automatic/domain/recovery.js';
+import { NOTIFICATION_DEFAULT_LIMIT, NOTIFICATION_MAX_LIMIT } from '../notifications/domain/delivery.js';
+import { NOTIFICATION_TYPES } from '../notifications/domain/events.js';
 import { LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT } from '../reconciliation/domain/integrity-view.js';
 import { MAX_PERIOD_DAYS } from '../simulation-clock/domain/calendar-period.js';
 import { CLOCK_TIME_ZONE, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE } from '../simulation-clock/domain/business-date.js';
@@ -908,6 +910,59 @@ export const OPENAPI_DOCUMENT = {
       'PixAutomaticNoData',
       [],
     ),
+    '/api/v1/notifications': {
+      get: {
+        operationId: 'listOwnNotifications',
+        summary: 'Notificações do próprio cliente, da mais recente para a mais antiga; só as não lidas com unread=true. Consequência de fatos já persistidos, nunca fonte de verdade financeira',
+        security: SESSION_SECURITY,
+        parameters: [
+          { $ref: '#/components/parameters/NotificationUnread' },
+          { $ref: '#/components/parameters/NotificationLimit' },
+          { $ref: '#/components/parameters/HistoryCursor' },
+        ],
+        responses: {
+          200: { description: 'Página de notificações', headers: CORRELATION, content: json('NotificationPage') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
+    },
+    '/api/v1/notifications/unread-count': {
+      get: {
+        operationId: 'countUnreadNotifications',
+        summary: 'Quantidade de notificações não lidas do próprio cliente',
+        security: SESSION_SECURITY,
+        responses: {
+          200: { description: 'Não lidas', headers: CORRELATION, content: json('NotificationUnreadCount') },
+          ...problems(...COMMON, ...SESSION, ...RECOVERY),
+        },
+      },
+    },
+    '/api/v1/notifications/read-all': {
+      post: {
+        operationId: 'readAllNotifications',
+        summary: 'Marca como lidas todas as notificações do próprio cliente; repetir devolve zero',
+        security: SESSION_SECURITY,
+        parameters: [...CSRF_PARAMETER],
+        requestBody: { required: false, content: json('PixAutomaticNoData') },
+        responses: {
+          200: { description: 'Quantidade marcada agora', headers: CORRELATION, content: json('NotificationReadAll') },
+          ...problems(...POST, ...SESSION, ...RECOVERY),
+        },
+      },
+    },
+    '/api/v1/notifications/{notificationId}/read': {
+      post: {
+        operationId: 'readNotification',
+        summary: 'Marca uma notificação do próprio cliente como lida; já lida, devolve como está, com a primeira leitura',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/NotificationId' }, ...CSRF_PARAMETER],
+        requestBody: { required: false, content: json('PixAutomaticNoData') },
+        responses: {
+          200: { description: 'Notificação lida', headers: CORRELATION, content: json('Notification') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+        },
+      },
+    },
     '/api/v1/pix/automatic/authorizations/{authorizationId}/occurrences': {
       get: {
         operationId: 'listOwnPixAutomaticOccurrences',
@@ -1131,6 +1186,26 @@ export const OPENAPI_DOCUMENT = {
         in: 'query',
         required: false,
         schema: { type: 'string', enum: [...AUTHORIZATION_STATUSES] },
+      },
+      NotificationId: {
+        name: 'notificationId',
+        in: 'path',
+        required: true,
+        description: 'De outro cliente, inexistente ou malformado: o mesmo 404',
+        schema: { type: 'string', format: 'uuid' },
+      },
+      NotificationUnread: {
+        name: 'unread',
+        in: 'query',
+        required: false,
+        description: 'true: só as não lidas',
+        schema: { type: 'string', enum: ['true'] },
+      },
+      NotificationLimit: {
+        name: 'limit',
+        in: 'query',
+        required: false,
+        schema: { type: 'integer', minimum: 1, maximum: NOTIFICATION_MAX_LIMIT, default: NOTIFICATION_DEFAULT_LIMIT },
       },
       OccurrenceId: {
         name: 'occurrenceId',
@@ -1432,6 +1507,25 @@ export const OPENAPI_DOCUMENT = {
         approvedLimit: { ...MONEY, description: 'Limite aprovado pelo pagador, entre o valor padrão e o limite sugerido' },
       }),
       PixAutomaticNoData: { type: 'object', additionalProperties: false, maxProperties: 0 },
+      Notification: fields({
+        notificationId: { type: 'string', format: 'uuid' },
+        type: { type: 'string', enum: [...NOTIFICATION_TYPES], description: 'Fato notificado; a interface monta o texto. Solicitação ao pagador; aprovação, rejeição e expiração ao recebedor; cancelamento à outra parte; aviso prévio (véspera do vencimento pela data simulada) ao pagador; pagamento concluído ou rejeitado às duas partes' },
+        authorizationId: { type: 'string', format: 'uuid', description: 'Autorização relacionada, para navegar até ela' },
+        occurrenceId: { type: ['string', 'null'], format: 'uuid', description: 'Ocorrência relacionada, nas notificações de ocorrência' },
+        competence: { type: ['string', 'null'], pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' },
+        dueDate: { type: ['string', 'null'], format: 'date' },
+        amount: { type: ['string', 'null'], pattern: '^[0-9]+\\.[0-9]{2}$', description: 'Valor da ocorrência no momento do fato' },
+        currency: { type: ['string', 'null'], enum: ['BRL', null] },
+        rejectionReason: { type: ['string', 'null'], enum: [...EXECUTION_REJECTIONS, null], description: 'Motivo, só no pagamento rejeitado' },
+        createdAt: { type: 'string', format: 'date-time' },
+        readAt: { type: ['string', 'null'], format: 'date-time', description: 'Primeira leitura; null se não lida' },
+      }),
+      NotificationPage: fields({
+        items: { type: 'array', items: { $ref: '#/components/schemas/Notification' } },
+        nextCursor: { type: ['string', 'null'], description: 'Opaco; null na última página' },
+      }),
+      NotificationUnreadCount: fields({ unread: { type: 'integer', minimum: 0 } }),
+      NotificationReadAll: fields({ updated: { type: 'integer', minimum: 0, description: 'Notificações marcadas nesta chamada' } }),
       PixAutomaticAmountAdjustment: fields({
         amount: { ...MONEY, description: 'Novo valor da competência, maior que zero e até o limite aprovado' },
       }),

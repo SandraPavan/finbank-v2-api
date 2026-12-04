@@ -160,6 +160,39 @@ enum PixAutomaticSuspension {
   @@map("pix_automatic_suspension")
 }
 
+enum OutboxStatus {
+  PENDING
+  RETRY_WAIT
+  PROCESSED
+  FAILED
+
+  @@map("outbox_status")
+}
+
+enum OutboxFailureClass {
+  DATABASE_UNAVAILABLE
+  CONTENTION
+  TIMEOUT
+  INCONSISTENT_STATE
+  CONSTRAINT_VIOLATION
+  UNKNOWN
+
+  @@map("outbox_failure_class")
+}
+
+enum NotificationType {
+  AUTHORIZATION_REQUESTED
+  AUTHORIZATION_APPROVED
+  AUTHORIZATION_REJECTED
+  AUTHORIZATION_CANCELLED
+  AUTHORIZATION_EXPIRED
+  OCCURRENCE_UPCOMING
+  OCCURRENCE_COMPLETED
+  OCCURRENCE_REJECTED
+
+  @@map("notification_type")
+}
+
 enum PixAutomaticActor {
   RECEIVER
   PAYER
@@ -250,6 +283,7 @@ model Workspace {
   pixAutomaticProcessing    PixAutomaticProcessingRevision[]
   pixAutomaticCycleRequests PixAutomaticCycleRequest[]
   pixAutomaticCycle         PixAutomaticWorkspaceCycle?
+  outboxEvents              OutboxEvent[]
 
   @@map("workspace")
 }
@@ -354,6 +388,7 @@ model UserIdentity {
   educationalCredits     EducationalCredit[]
   reconciliations        ReconciliationRun[]
   pixAutomaticProcessing PixAutomaticProcessingRevision[]
+  notifications          Notification[]
 
   @@unique([id, profile])
   @@unique([id, workspaceId])
@@ -901,4 +936,54 @@ model PixAutomaticWorkspaceCycle {
   workspace         Workspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "pix_automatic_workspace_cycle_workspace_fkey")
 
   @@map("pix_automatic_workspace_cycle")
+}
+
+/// Evento interno (DEV-059), gravado na mesma transação do fato e entregue depois pelo worker, pelo menos uma vez.
+/// Envelope e dados imutáveis; um fato por tipo e agregado.
+model OutboxEvent {
+  id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId      String              @map("workspace_id") @db.Uuid
+  eventType        String              @map("event_type")
+  eventVersion     Int                 @map("event_version")
+  aggregateType    String              @map("aggregate_type")
+  aggregateId      String              @map("aggregate_id") @db.Uuid
+  correlationId    String              @map("correlation_id")
+  causationId      String?             @map("causation_id") @db.Uuid
+  occurredAt       DateTime            @default(dbgenerated("clock_timestamp()")) @map("occurred_at") @db.Timestamptz(3)
+  data             Json
+  status           OutboxStatus        @default(PENDING)
+  attempts         Int                 @default(0)
+  availableAt      DateTime            @default(dbgenerated("clock_timestamp()")) @map("available_at") @db.Timestamptz(3)
+  lastFailureClass OutboxFailureClass? @map("last_failure_class")
+  processedAt      DateTime?           @map("processed_at") @db.Timestamptz(3)
+  failedAt         DateTime?           @map("failed_at") @db.Timestamptz(3)
+  workspace        Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "outbox_event_workspace_fkey")
+  notifications    Notification[]
+
+  @@unique([workspaceId, eventType, aggregateId], map: "outbox_event_fact_key")
+  @@unique([workspaceId, id], map: "outbox_event_workspace_id_id_key")
+  @@map("outbox_event")
+}
+
+/// Notificação de um cliente (DEV-059): uma por evento e destinatário; só a leitura muda, uma vez.
+model Notification {
+  id              String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId     String                 @map("workspace_id") @db.Uuid
+  identityId      String                 @map("identity_id") @db.Uuid
+  eventId         String                 @map("event_id") @db.Uuid
+  type            NotificationType
+  authorizationId String                 @map("authorization_id") @db.Uuid
+  occurrenceId    String?                @map("occurrence_id") @db.Uuid
+  competence      String?
+  dueDate         DateTime?              @map("due_date") @db.Date
+  amountCents     BigInt?                @map("amount_cents")
+  rejectionReason PixAutomaticRejection? @map("rejection_reason")
+  createdAt       DateTime               @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  readAt          DateTime?              @map("read_at") @db.Timestamptz(3)
+  identity        UserIdentity           @relation(fields: [identityId, workspaceId], references: [id, workspaceId], onDelete: Restrict, onUpdate: Restrict, map: "notification_identity_fkey")
+  event           OutboxEvent            @relation(fields: [workspaceId, eventId], references: [workspaceId, id], onDelete: Restrict, onUpdate: Restrict, map: "notification_event_fkey")
+
+  @@unique([eventId, identityId], map: "notification_event_identity_key")
+  @@index([workspaceId, identityId, createdAt(sort: Desc), id(sort: Desc)], map: "notification_identity_idx")
+  @@map("notification")
 }
