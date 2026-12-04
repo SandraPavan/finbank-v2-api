@@ -55,16 +55,27 @@ describe('outbox e notificações do PIX Automático (PostgreSQL real)', () => {
   const typesFor = async (identityId: string) => (await notifications(identityId)).map((n) => n.type).sort();
   const occurrences = () => h.db.client.pixAutomaticOccurrence.findMany({ where: { workspaceId: s.workspaceId }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }] });
   const delivery = (client = h.app.client, policy = POLICY, lockTimeoutMs = 200) => new OutboxDeliveryService(new PrismaOutboxDeliveryStore(client, { lockTimeoutMs }), { batch: 500, policy });
-  /** Entrega até não restar evento disponível da turma (a outbox é compartilhada com as outras suítes). */
+  /**
+   * Entrega até não restar evento disponível da turma. A outbox é compartilhada com as outras suítes e entregue do mais
+   * antigo para o mais novo: drena o acúmulo enquanto houver progresso, sem um número fixo de rodadas.
+   */
   async function deliverAll(service = delivery()): Promise<void> {
-    for (let round = 0; round < 20; round += 1) {
+    let idle = 0;
+    for (;;) {
       const pending = await h.db.client.outboxEvent.count({ where: { workspaceId: s.workspaceId, status: { in: ['PENDING', 'RETRY_WAIT'] }, availableAt: { lte: new Date() } } });
       if (pending === 0) {
         return;
       }
-      await service.deliver();
+      const { outcomes } = await service.deliver();
+      // Sem progresso: os eventos podem estar com outro worker; desiste só depois de várias voltas vazias seguidas.
+      idle = outcomes.PROCESSED + outcomes.RETRY_WAIT + outcomes.FAILED === 0 ? idle + 1 : 0;
+      if (idle > 50) {
+        throw new Error('entrega sem progresso');
+      }
+      if (idle > 0) {
+        await new Promise((done) => setTimeout(done, 20));
+      }
     }
-    throw new Error('entrega não terminou');
   }
   const cycle = (policy = RECOVERY, correlationId = `corr-ntf-${randomUUID().slice(0, 8)}`) =>
     new PixAutomaticProcessingService(new PrismaPixAutomaticProcessingStore(h.app.client), new PrismaPixAutomaticExecutor(h.app.client, policy, { lockTimeoutMs: 200 }), {
@@ -334,6 +345,58 @@ describe('outbox e notificações do PIX Automático (PostgreSQL real)', () => {
       expect(real.map((e) => [e.status, e.attempts, e.lastFailureClass])).toEqual([['FAILED', 2, 'CONTENTION'], ['FAILED', 2, 'CONTENTION']]);
       await deliverAll();
       expect(await h.db.client.notification.count({ where: { workspaceId: s.workspaceId } })).toBe(0);
+    });
+  });
+
+  describe('uma transação por evento (AC-03, AC-04)', () => {
+    const lockPayer = (tx: { $queryRaw: PrismaService['client']['$queryRaw'] }) => tx.$queryRaw`SELECT 1 FROM "user_identity" WHERE "id" = ${s.payer.person.id}::uuid FOR UPDATE`;
+    /** Entrega cuja transação estoura o tempo antes de a trava do destinatário esgotar. */
+    const slow = (policy = POLICY) => new OutboxDeliveryService(new PrismaOutboxDeliveryStore(h.app.client, { lockTimeoutMs: 1_000, transactionTimeoutMs: 300 }), { batch: 500, policy });
+
+    it('transação que estoura o tempo: falha registrada à parte (TIMEOUT), sem travar os outros eventos; no limite, FAILED', async () => {
+      const blocked = await requested();
+      // Aprovação notifica só o recebedor: não depende da trava do pagador.
+      expect((await payer.api('POST', `/pix/automatic/authorizations/${blocked}/approve`, { approvedLimit: '15.00' })).status).toBe(200);
+      const report = await holding(lockPayer, () => slow({ attempts: 2, retrySeconds: 1 }).deliver());
+      const after = await events();
+      const requestedEvent = after.find((e) => e.eventType === 'pix.authorization.requested');
+      const approvedEvent = after.find((e) => e.eventType === 'pix.authorization.approved');
+      expect([requestedEvent?.status, requestedEvent?.attempts, requestedEvent?.lastFailureClass]).toEqual(['RETRY_WAIT', 1, 'TIMEOUT']);
+      expect(approvedEvent?.status).toBe('PROCESSED');
+      expect(report.outcomes).toEqual({ PROCESSED: 1, RETRY_WAIT: 1, FAILED: 0 });
+      expect(await typesFor(s.receiver.person.id)).toEqual(['AUTHORIZATION_APPROVED']);
+
+      await sleep(1_200);
+      await holding(lockPayer, () => slow({ attempts: 2, retrySeconds: 1 }).deliver());
+      const final = (await events()).find((e) => e.eventType === 'pix.authorization.requested');
+      expect([final?.status, final?.attempts, final?.lastFailureClass, final?.failedAt !== null]).toEqual(['FAILED', 2, 'TIMEOUT', true]);
+      expect(await notifications(s.payer.person.id)).toEqual([]);
+    });
+
+    it('transação de outro worker desfeita no meio: o evento volta a ficar disponível e é entregue uma vez', async () => {
+      await approved();
+      const expected = (await events()).length;
+      await fails(h.db.client.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "outbox_event" WHERE "workspace_id" = ${s.workspaceId}::uuid FOR UPDATE SKIP LOCKED`;
+        await delivery().deliver();
+        throw new Error('worker interrompido');
+      }), /worker interrompido/);
+      expect(await h.db.client.notification.count({ where: { workspaceId: s.workspaceId } })).toBe(0);
+      await deliverAll();
+      expect(await h.db.client.notification.count({ where: { workspaceId: s.workspaceId } })).toBe(expected);
+      expect((await events()).every((e) => e.status === 'PROCESSED' && e.attempts === 0)).toBe(true);
+    });
+  });
+
+  describe('entrega com turma arquivada ou cliente desativado (G2)', () => {
+    it('o fato já confirmado é notificado mesmo assim: registro histórico, sem efeito', async () => {
+      await approved();
+      await h.db.client.userIdentity.update({ where: { id: s.payer.person.id }, data: { status: 'DISABLED' } });
+      await h.db.client.workspace.update({ where: { id: s.workspaceId }, data: { status: 'ARCHIVED' } });
+      await deliverAll();
+      expect((await events()).every((e) => e.status === 'PROCESSED')).toBe(true);
+      expect(await typesFor(s.payer.person.id)).toEqual(['AUTHORIZATION_REQUESTED']);
+      expect(await typesFor(s.receiver.person.id)).toEqual(['AUTHORIZATION_APPROVED']);
     });
   });
 

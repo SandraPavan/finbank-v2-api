@@ -28,15 +28,27 @@ describe('notificações do cliente por HTTP (PostgreSQL real)', () => {
     expect(created.status).toBe(201);
     return created.body['authorizationId'] as string;
   };
+  /**
+   * Entrega até não restar evento disponível da turma. A outbox é compartilhada com as outras suítes e entregue do mais
+   * antigo para o mais novo: drena o acúmulo enquanto houver progresso, sem um número fixo de rodadas.
+   */
   async function deliverAll(): Promise<void> {
     const service = new OutboxDeliveryService(new PrismaOutboxDeliveryStore(h.app.client), { batch: 500, policy: { attempts: 5, retrySeconds: 1 } });
-    for (let round = 0; round < 20; round += 1) {
-      if ((await h.db.client.outboxEvent.count({ where: { workspaceId: s.workspaceId, status: { in: ['PENDING', 'RETRY_WAIT'] } } })) === 0) {
+    let idle = 0;
+    for (;;) {
+      if ((await h.db.client.outboxEvent.count({ where: { workspaceId: s.workspaceId, status: { in: ['PENDING', 'RETRY_WAIT'] }, availableAt: { lte: new Date() } } })) === 0) {
         return;
       }
-      await service.deliver();
+      const { outcomes } = await service.deliver();
+      // Sem progresso: os eventos podem estar com outro worker; desiste só depois de várias voltas vazias seguidas.
+      idle = outcomes.PROCESSED + outcomes.RETRY_WAIT + outcomes.FAILED === 0 ? idle + 1 : 0;
+      if (idle > 50) {
+        throw new Error('entrega sem progresso');
+      }
+      if (idle > 0) {
+        await new Promise((done) => setTimeout(done, 20));
+      }
     }
-    throw new Error('entrega não terminou');
   }
   const list = (browser: Browser, query = '') => browser.api('GET', `/notifications${query}`);
   const items = (reply: { body: Record<string, unknown> }) => reply.body['items'] as Record<string, unknown>[];
