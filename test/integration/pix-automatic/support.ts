@@ -8,6 +8,7 @@ import { Argon2PasswordHasher } from '../../../src/authentication/adapters/argon
 import { Browser, type Reply } from '../authentication/http-support.js';
 import { type AuthHarness, PASSWORD, type Person } from '../authentication/support.js';
 import { approvedRequest, neighbour, openAccount, syntheticCpf } from '../pix-key/support.js';
+import { clockSteps } from '../../support/clock-steps.js';
 
 export interface Party {
   readonly person: Person;
@@ -76,10 +77,24 @@ export function authorizationKit(h: AuthHarness, server: () => { app: NestExpres
     return signedIn(facilitator);
   }
 
-  /** Muda o relógio da turma pela rota do facilitador (mesma transação que expira as autorizações). */
+  /**
+   * Muda o relógio da turma pela rota do facilitador (mesma transação que expira as autorizações). Avanço acima do passo
+   * máximo vai em passos aceitos (DEV-061); devolve a resposta da última mudança, ou da primeira recusada.
+   */
   async function setClock(desk: Browser, workspaceId: string, date: string): Promise<Reply> {
-    const current = await desk.api('GET', `/facilitator/workspaces/${workspaceId}/clock`);
-    return desk.api('PATCH', `/facilitator/workspaces/${workspaceId}/clock`, { baseRevision: current.body['revision'], date });
+    const path = `/facilitator/workspaces/${workspaceId}/clock`;
+    const current = await desk.api('GET', path);
+    const steps = clockSteps(current.body['date'] as string, date);
+    let revision = current.body['revision'];
+    let reply = current;
+    for (const step of steps.length === 0 ? [date] : steps) {
+      reply = await desk.api('PATCH', path, { baseRevision: revision, date: step });
+      if (reply.status !== 200) {
+        return reply;
+      }
+      revision = reply.body['revision'];
+    }
+    return reply;
   }
 
   /** Crédito educacional pela rota do facilitador, com chave nova. */

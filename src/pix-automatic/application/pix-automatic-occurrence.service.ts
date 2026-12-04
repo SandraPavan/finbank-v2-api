@@ -49,8 +49,16 @@ export interface StoredRecovery {
 }
 
 /** Ocorrência vista pelo facilitador: a da parte mais a série técnica (D59). */
+/** Identificação da cobrança para o facilitador (DEV-061, P5): sem nome, CPF ou chave. */
+export interface FacilitatorAuthorizationView {
+  readonly description: string;
+  readonly payerEmail: string;
+  readonly receiverEmail: string;
+}
+
 export interface StoredWorkspaceOccurrence extends StoredOccurrence {
   readonly recovery: StoredRecovery | null;
+  readonly authorization: FacilitatorAuthorizationView;
 }
 
 export type RetryResult =
@@ -133,6 +141,7 @@ export interface RecoveryView {
 
 export interface FacilitatorOccurrenceView extends OccurrenceView {
   readonly recovery: RecoveryView | null;
+  readonly authorization: FacilitatorAuthorizationView;
 }
 
 export interface FacilitatorOccurrencePage {
@@ -157,7 +166,8 @@ function recoveryView(recovery: StoredRecovery | null): RecoveryView | null {
 }
 
 function facilitatorView(occurrence: StoredWorkspaceOccurrence): FacilitatorOccurrenceView {
-  return Object.freeze({ ...view(occurrence), recovery: recoveryView(occurrence.recovery) });
+  const { description, payerEmail, receiverEmail } = occurrence.authorization;
+  return Object.freeze({ ...view(occurrence), recovery: recoveryView(occurrence.recovery), authorization: Object.freeze({ description, payerEmail, receiverEmail }) });
 }
 
 function view(occurrence: StoredOccurrence): OccurrenceView {

@@ -415,7 +415,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
           const seen = method === 'patch' ? await browser.api('GET', url) : undefined;
           const base = typeof seen?.body['revision'] === 'number' ? seen.body['revision'] : 0;
           const change = path.includes('clock')
-            ? { date: `2030-0${i + 1}-15` }
+            ? { date: `2027-0${i + 1}-15` } // dentro do passo máximo do relógio (DEV-061)
             : path.includes('onboarding-policy')
               ? { mode: 'MANUAL' }
               : { configuration: { mode: 'STUDENT', preset: { kind: 'NONE' } } };

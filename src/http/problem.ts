@@ -40,6 +40,7 @@ export const PROBLEMS = {
   PIX_AUTOMATIC_LIMIT_OUT_OF_RANGE: [422, 'Limite aprovado fora da faixa entre o valor padrão e o limite sugerido'],
   PIX_AUTOMATIC_AMOUNT_ABOVE_LIMIT: [422, 'Valor acima do limite aprovado pelo pagador'],
   CLOCK_DATE_INVALID: [422, 'Data simulada recusada'],
+  CLOCK_STEP_TOO_LARGE: [422, 'A data simulada avança no máximo 366 dias por mudança'],
   ENROLLMENT_CODE_INVALID: [422, 'Código de inscrição inválido'],
   ENROLLMENT_CODE_REQUIRED: [422, 'Código de inscrição obrigatório'],
   ONBOARDING_UNDERAGE: [422, 'Idade mínima de 18 anos na data da solicitação'],

@@ -9,6 +9,7 @@ import { PrismaService } from '../../../src/persistence/prisma.service.js';
 import { Browser, call, type Reply, startApp } from '../authentication/http-support.js';
 import { type AuthHarness, authHarness, PASSWORD, type Person } from '../authentication/support.js';
 import { sqlState } from '../payment-execution/support.js';
+import { clockSteps } from '../../support/clock-steps.js';
 
 const ARGON2ID = /^\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
 // CPFs sintéticos de teste com dígitos verificadores válidos.
@@ -48,9 +49,15 @@ describe('onboarding (PactumJS, PostgreSQL real)', () => {
     await h.db.client.workspaceMembership.create({ data: { workspaceId: created.id, identityId: f.id, role: 'FACILITATOR', status: 'ACTIVE' } });
     return { ...f, workspaceId: created.id, alias: created.alias };
   }
+  /** Avanço acima do passo máximo vai em passos aceitos (DEV-061). */
   const setClock = async (p: Person, date: string) => {
-    const base = (await desk.api('GET', `/facilitator/workspaces/${p.workspaceId}/clock`)).body['revision'];
-    expect((await desk.api('PATCH', `/facilitator/workspaces/${p.workspaceId}/clock`, { baseRevision: base, date })).status).toBe(200);
+    const current = (await desk.api('GET', `/facilitator/workspaces/${p.workspaceId}/clock`)).body;
+    let base = current['revision'];
+    for (const step of clockSteps(current['date'] as string, date)) {
+      const reply = await desk.api('PATCH', `/facilitator/workspaces/${p.workspaceId}/clock`, { baseRevision: base, date: step });
+      expect(reply.status).toBe(200);
+      base = reply.body['revision'];
+    }
   };
   const issueCode = async (p: Person) => (await desk.api('POST', `/facilitator/workspaces/${p.workspaceId}/enrollment-code`)).body['code'] as string;
 
@@ -166,11 +173,13 @@ describe('onboarding (PactumJS, PostgreSQL real)', () => {
 
     it('mudar o relógio afeta as solicitações seguintes, não as gravadas', async () => {
       await setClock(ws, '2030-01-01');
+      // Revisão vigente depois dos passos até 2030 (DEV-061): é a que a solicitação registra.
+      const revision = (await desk.api('GET', `/facilitator/workspaces/${ws.workspaceId}/clock`)).body['revision'];
       expect((await submit(body(ws, { birthDate: '2011-12-31' }))).status).toBe(201);
       await setClock(ws, '2020-01-01');
       problem(await submit(body(ws, { birthDate: '2011-12-31', cpf: OTHER_CPF })), 422, 'ONBOARDING_UNDERAGE');
       const rows = await requests();
-      expect(rows.map((r) => [r.status, r.businessDate.toISOString().slice(0, 10), r.clockRevision])).toEqual([['APPROVED', '2030-01-01', 1]]);
+      expect(rows.map((r) => [r.status, r.businessDate.toISOString().slice(0, 10), r.clockRevision])).toEqual([['APPROVED', '2030-01-01', revision]]);
     });
   });
 

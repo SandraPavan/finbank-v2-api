@@ -11,7 +11,7 @@ import {
   SimulationClockService,
   type SimulationClockStore,
 } from '../../../src/simulation-clock/application/simulation-clock.service.js';
-import { type BusinessDate, InvalidBusinessDateError } from '../../../src/simulation-clock/domain/business-date.js';
+import { type BusinessDate, ClockStepTooLargeError, InvalidBusinessDateError } from '../../../src/simulation-clock/domain/business-date.js';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -43,6 +43,21 @@ describe('serviço do relógio simulado', () => {
       expect(await new SimulationClockService(s).change(access, 2, date, 'corr-0001')).toMatchObject({ date, revision: 3 });
       expect(s.publish).toHaveBeenCalledWith(access, 3, date, 'corr-0001');
     }
+  });
+
+  it('avanço acima de 366 dias é recusado sem gravar; 366 dias e retrocesso de décadas gravam (DEV-061)', async () => {
+    const refused = store(at('2026-11-25', 2));
+    await expect(new SimulationClockService(refused).change(access, 2, '2027-11-27', 'corr-0001')).rejects.toBeInstanceOf(ClockStepTooLargeError);
+    expect(refused.publish).not.toHaveBeenCalled();
+    for (const date of ['2027-11-26', '2000-01-01']) {
+      const s = store(at('2026-11-25', 2));
+      expect(await new SimulationClockService(s).change(access, 2, date, 'corr-0001')).toMatchObject({ date, revision: 3 });
+    }
+  });
+
+  it('o passo é conferido depois da revisão base: base antiga continua sendo conflito', async () => {
+    const s = store(at('2026-11-25', 2));
+    await expect(new SimulationClockService(s).change(access, 1, '2099-12-31', 'corr-0001')).rejects.toBeInstanceOf(ClockConflictError);
   });
 
   it('base diferente da vigente é conflito antes de validar a data, sem gravar', async () => {

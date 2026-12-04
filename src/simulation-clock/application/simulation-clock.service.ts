@@ -1,5 +1,5 @@
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
-import { type BusinessDate, CLOCK_TIME_ZONE, parseBusinessDate } from '../domain/business-date.js';
+import { assertClockStep, type BusinessDate, CLOCK_TIME_ZONE, parseBusinessDate } from '../domain/business-date.js';
 
 /** Data vigente e a revisão que a produziu (0 = data de criação do workspace, nunca gravada). */
 export interface ClockState {
@@ -73,7 +73,7 @@ export class SimulationClockService {
     return view(access.workspaceId, await this.today(access.workspaceId));
   }
 
-  /** `baseRevision` precisa ser a vigente. A mesma data vigente não grava nada. */
+  /** `baseRevision` precisa ser a vigente. A mesma data vigente não grava nada; avanço acima do passo máximo é recusado. */
   async change(access: WorkspaceAccess, baseRevision: number, rawDate: string, correlationId: string): Promise<ClockView> {
     const current = await this.today(access.workspaceId);
     if (current.revision !== baseRevision) {
@@ -83,6 +83,8 @@ export class SimulationClockService {
     if (date === current.date) {
       return view(access.workspaceId, current);
     }
+    // Contra a data da revisão base: se outra mudança entrar antes, a gravação desta revisão falha por conflito.
+    assertClockStep(current.date, date);
     const next: ClockState = { date, revision: current.revision + 1 };
     const result = await this.store.publish(access, next.revision, date, correlationId);
     if (result === 'CONFLICT') {

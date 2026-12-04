@@ -1091,7 +1091,7 @@
       "request": {
         "body": {
           "baseRevision": 0,
-          "date": "2030-06-15"
+          "date": "2027-06-15"
         },
         "headers": {
           "Content-Type": "application/json",
@@ -1125,7 +1125,7 @@
       },
       "response": {
         "body": {
-          "date": "2030-06-15",
+          "date": "2027-06-15",
           "revision": 1,
           "timeZone": "America/Sao_Paulo",
           "workspaceId": "9a000000-0000-4000-8000-000000000004"
@@ -1155,6 +1155,72 @@
           }
         },
         "status": 200
+      }
+    },
+    {
+      "description": "alterar relógio além do passo máximo",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador"
+        }
+      ],
+      "request": {
+        "body": {
+          "baseRevision": 0,
+          "date": "2099-12-31"
+        },
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "PATCH",
+        "path": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/clock"
+      },
+      "response": {
+        "body": {
+          "code": "CLOCK_STEP_TOO_LARGE",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 422
       }
     },
     {
@@ -3678,6 +3744,176 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "competências vencidas da turma",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com competência suspensa"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/pix/automatic/occurrences",
+        "query": {
+          "status": [
+            "DUE"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "items": [
+            {
+              "amount": "10.00",
+              "authorization": {
+                "description": "Assinatura de contrato",
+                "payerEmail": "pagador@contrato.test",
+                "receiverEmail": "recebedor@contrato.test"
+              },
+              "authorizationId": "9e000000-0000-4000-8000-000000000301",
+              "competence": "2090-02",
+              "currency": "BRL",
+              "dueDate": "2090-02-05",
+              "occurrenceId": "9e000000-0000-4000-8000-000000000302",
+              "operationId": null,
+              "recovery": {
+                "attempts": 1,
+                "lastFailureAt": "2026-12-04T12:00:00.000Z",
+                "lastFailureClass": "CONSTRAINT_VIOLATION",
+                "nextAttemptAt": null,
+                "series": 1,
+                "suspended": true,
+                "suspensionReason": "PERMANENT"
+              },
+              "rejectionReason": null,
+              "status": "DUE"
+            }
+          ],
+          "nextCursor": null
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.items": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 1
+                }
+              ]
+            },
+            "$.items[*].amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].authorizationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].competence": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+                }
+              ]
+            },
+            "$.items[*].dueDate": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                }
+              ]
+            },
+            "$.items[*].occurrenceId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.items[*].recovery.attempts": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.items[*].recovery.lastFailureAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.items[*].recovery.lastFailureClass": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(DATABASE_UNAVAILABLE|CONTENTION|TIMEOUT|INCONSISTENT_STATE|CONSTRAINT_VIOLATION|UNKNOWN)$"
+                }
+              ]
+            },
+            "$.items[*].recovery.series": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.items[*].recovery.suspensionReason": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(EXHAUSTED|PERMANENT|WINDOW)$"
                 }
               ]
             }
@@ -8682,6 +8918,239 @@
       }
     },
     {
+      "description": "nova série para competência não suspensa",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com competência agendada"
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/pix/automatic/occurrences/${occurrenceId}/retry",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/pix/automatic/occurrences/9e000000-0000-4000-8000-000000000302/retry"
+      },
+      "response": {
+        "body": {
+          "code": "INVALID_STATE_TRANSITION",
+          "correlationId": "corr-12345678"
+        },
+        "headers": {
+          "Content-Type": "application/problem+json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.correlationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9._-]{8,64}$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 409
+      }
+    },
+    {
+      "description": "nova série para competência suspensa",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com competência suspensa"
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/pix/automatic/occurrences/${occurrenceId}/retry",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/11111111-1111-4111-8111-111111111111/pix/automatic/occurrences/9e000000-0000-4000-8000-000000000302/retry"
+      },
+      "response": {
+        "body": {
+          "amount": "10.00",
+          "authorization": {
+            "description": "Assinatura de contrato",
+            "payerEmail": "pagador@contrato.test",
+            "receiverEmail": "recebedor@contrato.test"
+          },
+          "authorizationId": "9e000000-0000-4000-8000-000000000301",
+          "competence": "2090-02",
+          "currency": "BRL",
+          "dueDate": "2090-02-05",
+          "occurrenceId": "9e000000-0000-4000-8000-000000000302",
+          "operationId": null,
+          "recovery": {
+            "attempts": 0,
+            "lastFailureAt": "2026-12-04T12:00:00.000Z",
+            "lastFailureClass": "CONSTRAINT_VIOLATION",
+            "nextAttemptAt": null,
+            "series": 2,
+            "suspended": false,
+            "suspensionReason": null
+          },
+          "rejectionReason": null,
+          "status": "DUE"
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.amount": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]+\\.[0-9]{2}$"
+                }
+              ]
+            },
+            "$.authorizationId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.competence": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+                }
+              ]
+            },
+            "$.dueDate": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                }
+              ]
+            },
+            "$.occurrenceId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                }
+              ]
+            },
+            "$.recovery.lastFailureAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            },
+            "$.recovery.lastFailureClass": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^(DATABASE_UNAVAILABLE|CONTENTION|TIMEOUT|INCONSISTENT_STATE|CONSTRAINT_VIOLATION|UNKNOWN)$"
+                }
+              ]
+            },
+            "$.recovery.series": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "pagador cancela solicitação pendente",
       "providerStates": [
         {
@@ -9039,6 +9508,77 @@
       }
     },
     {
+      "description": "pausar processamento",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turmas de processamento"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-00000000000f/scheduler/pause"
+      },
+      "response": {
+        "body": {
+          "activeClaims": 0,
+          "changedAt": "2026-12-04T12:00:00.000Z",
+          "lastCycleAt": null,
+          "paused": true
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.activeClaims": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.changedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
       "description": "pedir autorização de PIX Automático",
       "providerStates": [
         {
@@ -9339,6 +9879,83 @@
           }
         },
         "status": 404
+      }
+    },
+    {
+      "description": "pedir varredura",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turmas de processamento"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000011/scheduler/rescan"
+      },
+      "response": {
+        "body": {
+          "due": 0,
+          "generated": 0,
+          "scheduled": 0
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.due": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.generated": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.scheduled": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       }
     },
     {
@@ -9800,6 +10417,58 @@
           }
         },
         "status": 201
+      }
+    },
+    {
+      "description": "processamento da turma",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turmas de processamento"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-00000000000e/scheduler"
+      },
+      "response": {
+        "body": {
+          "activeClaims": 0,
+          "changedAt": null,
+          "lastCycleAt": null,
+          "paused": false
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.activeClaims": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
       }
     },
     {
@@ -11356,6 +12025,77 @@
               "matchers": [
                 {
                   "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      }
+    },
+    {
+      "description": "retomar processamento",
+      "providerStates": [
+        {
+          "name": "sessão de facilitador com turmas de processamento"
+        }
+      ],
+      "request": {
+        "headers": {
+          "Cookie": "finbank_session=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+          "X-CSRF-Token": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        },
+        "matchingRules": {
+          "header": {
+            "Cookie": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^finbank_session=[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            },
+            "X-CSRF-Token": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[A-Za-z0-9_-]{43}$"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/api/v1/facilitator/workspaces/9a000000-0000-4000-8000-000000000010/scheduler/resume"
+      },
+      "response": {
+        "body": {
+          "activeClaims": 0,
+          "changedAt": "2026-12-04T12:00:00.000Z",
+          "lastCycleAt": null,
+          "paused": false
+        },
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "matchingRules": {
+          "body": {
+            "$.activeClaims": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.changedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
                 }
               ]
             }

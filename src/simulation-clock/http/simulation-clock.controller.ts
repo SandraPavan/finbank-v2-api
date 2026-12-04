@@ -15,11 +15,12 @@ import {
   parseClockChange,
   SimulationClockService,
 } from '../application/simulation-clock.service.js';
-import { InvalidBusinessDateError } from '../domain/business-date.js';
+import { ClockStepTooLargeError, InvalidBusinessDateError } from '../domain/business-date.js';
 
 const CODES: [new (...args: never[]) => Error, ProblemCode][] = [
   [InvalidClockRequestError, 'VALIDATION_ERROR'],
   [InvalidBusinessDateError, 'CLOCK_DATE_INVALID'],
+  [ClockStepTooLargeError, 'CLOCK_STEP_TOO_LARGE'],
   [ClockConflictError, 'CLOCK_CONFLICT'],
   [ClockWorkspaceArchivedError, 'WORKSPACE_ARCHIVED'],
   [ClockAccessLostError, 'RESOURCE_NOT_FOUND'],
@@ -27,7 +28,7 @@ const CODES: [new (...args: never[]) => Error, ProblemCode][] = [
 ];
 
 /** Erros do relógio sem detalhe: nunca o valor recebido. */
-@Catch(InvalidClockRequestError, InvalidBusinessDateError, ClockConflictError, ClockWorkspaceArchivedError, ClockAccessLostError, ClockWorkspaceNotFoundError)
+@Catch(InvalidClockRequestError, InvalidBusinessDateError, ClockStepTooLargeError, ClockConflictError, ClockWorkspaceArchivedError, ClockAccessLostError, ClockWorkspaceNotFoundError)
 export class SimulationClockProblemFilter implements ExceptionFilter {
   catch(error: Error, host: ArgumentsHost): void {
     const code = CODES.find(([type]) => error instanceof type)?.[1] ?? 'INTERNAL_ERROR';

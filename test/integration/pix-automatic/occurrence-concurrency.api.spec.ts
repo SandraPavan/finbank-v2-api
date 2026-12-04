@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Browser, startApp } from '../authentication/http-support.js';
 import { type AuthHarness, authHarness } from '../authentication/support.js';
 import { authorizationKit, formattedCpf, problem, type Scenario } from './support.js';
+import { clockSteps } from '../../support/clock-steps.js';
 
 const ROUNDS = 8;
 
@@ -137,24 +138,34 @@ describe('ocorrências em disputa (PostgreSQL real)', () => {
     }
   });
 
-  it('volume: salto de 2027 a 2099 com 20 autorizações gera todas as competências numa única mudança do relógio', async () => {
+  it('volume: de 2027 a 2099 em passos máximos (DEV-061) com 20 autorizações gera todas as competências, sem duplicata', async () => {
     const ids: string[] = [];
     for (let i = 0; i < 20; i += 1) {
       const id = await pending('2027-01-02');
       expect((await approve(id)).status).toBe(200);
       ids.push(id);
     }
-    const started = performance.now();
-    const moved = await clockReply('2099-12-31');
-    const elapsed = performance.now() - started;
-    expect(moved.status).toBe(200);
+    // Uma única mudança até 2099 é recusada: o salto vai em passos de até 366 dias.
+    const current = (await desk.api('GET', `/facilitator/workspaces/${s.workspaceId}/clock`)).body;
+    const once = await desk.api('PATCH', `/facilitator/workspaces/${s.workspaceId}/clock`, { baseRevision: current['revision'], date: '2099-12-31' });
+    expect(once.body['code']).toBe('CLOCK_STEP_TOO_LARGE');
+    const from = current['date'] as string;
+    const steps = clockSteps(from, '2099-12-31');
+    let slowest = 0;
+    for (const step of steps) {
+      const started = performance.now();
+      await clock(step);
+      slowest = Math.max(slowest, performance.now() - started);
+    }
     // 2027-01 a 2099-12: 876 competências por autorização, todas DUE (nenhuma futura dentro da faixa do relógio).
     expect(await h.db.client.pixAutomaticOccurrence.count({ where: { workspaceId: s.workspaceId } })).toBe(20 * 876);
     expect(await h.db.client.pixAutomaticOccurrence.count({ where: { workspaceId: s.workspaceId, status: 'SCHEDULED' } })).toBe(0);
-    expect(await kit.audits(s.workspaceId, 'PIX_AUTOMATIC_OCCURRENCE_GENERATE')).toHaveLength(40);
-    // A transação do relógio tem timeout de 10 s; o tempo medido fica registrado no resultado do teste.
-    process.stderr.write(`[volume] salto 2027→2099 com 20 autorizações: ${String(Math.round(elapsed))} ms\n`);
-    expect(elapsed).toBeLessThan(10_000);
+    for (const id of ids) {
+      expect(await coherent(id)).toHaveLength(876);
+    }
+    // A transação do relógio tem timeout de 10 s; o passo mais lento fica registrado no resultado do teste.
+    process.stderr.write(`[volume] ${String(steps.length)} passos até 2099 com 20 autorizações; passo mais lento: ${String(Math.round(slowest))} ms\n`);
+    expect(slowest).toBeLessThan(10_000);
     expect((await rescan()).body).toEqual({ generated: 0, due: 0, scheduled: 0 });
   });
 });

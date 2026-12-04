@@ -1,6 +1,6 @@
 // Período de calendário para filtros de consulta: datas `YYYY-MM-DD` inclusivas, cada ponta opcional.
 // As datas são do calendário de CLOCK_TIME_ZONE; a conversão para instantes é feita no banco. Puro: sem relógio.
-import { type BusinessDate, InvalidBusinessDateError, parseBusinessDate } from './business-date.js';
+import { type BusinessDate, dayNumber, InvalidBusinessDateError, parseBusinessDate } from './business-date.js';
 
 /** Maior intervalo aceito quando as duas pontas são informadas, em dias, contando as duas pontas. */
 export const MAX_PERIOD_DAYS = 366;
@@ -36,7 +36,6 @@ function date(raw: unknown, field: string, wrong: string[]): BusinessDate | null
   }
 }
 
-const dayNumber = (value: BusinessDate): number => Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10))) / 86_400_000;
 
 /** `from` e `to` opcionais; início depois do fim ou intervalo acima do máximo recusam as duas pontas. */
 export function parseCalendarPeriod(query: Readonly<Record<string, unknown>>): CalendarPeriod {

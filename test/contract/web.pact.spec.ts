@@ -87,6 +87,11 @@ const HELD_PAYEE_REQUEST = '9b000000-0000-4000-8000-000000000103';
 const customerHeld = { alias: HELD_ALIAS, email: 'integridade@contrato.test' };
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
+// Processamento do PIX Automático da turma (DEV-061): uma turma por interação que muda estado.
+const WS_SCHED_READ = '9a000000-0000-4000-8000-00000000000e';
+const WS_SCHED_PAUSE = '9a000000-0000-4000-8000-00000000000f';
+const WS_SCHED_RESUME = '9a000000-0000-4000-8000-000000000010';
+const WS_SCHED_RESCAN = '9a000000-0000-4000-8000-000000000011';
 
 interface ProxiedRequest {
   readonly method: string;
@@ -319,6 +324,24 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     const occurrence = await h.db.client.pixAutomaticOccurrence.findFirstOrThrow({ where: { authorizationId, status: 'SCHEDULED' }, select: { id: true } });
     await enter(customerPayee);
     return { authorizationId, occurrenceId: occurrence.id };
+  }
+
+  /**
+   * Competência agendada da turma do contrato levada a DUE e com série suspensa por falha permanente, escrita pelo dono
+   * do banco só neste teste (o worker não roda aqui); as demais competências DUE da turma, de execuções anteriores,
+   * voltam a ficar suspensas para a lista ter uma forma só. Devolve a competência; a sessão fica com o facilitador.
+   */
+  async function suspendedOccurrence(): Promise<string> {
+    const { occurrenceId } = await activeAuthorization();
+    const db = h.db.client;
+    await db.$executeRaw`UPDATE "pix_automatic_retry" r SET "attempts" = r."attempts" + 1, "next_attempt_at" = NULL, "suspended_at" = clock_timestamp(), "suspension_reason" = 'EXHAUSTED'
+      FROM "pix_automatic_occurrence" o WHERE o."id" = r."occurrence_id" AND o."status" = 'DUE' AND r."workspace_id" = ${WORKSPACE}::uuid AND r."suspended_at" IS NULL`;
+    await db.pixAutomaticOccurrence.update({ where: { id: occurrenceId }, data: { status: 'DUE' } });
+    await db.pixAutomaticRetry.create({
+      data: { occurrenceId, workspaceId: WORKSPACE, attempts: 1, lastFailureAt: new Date(), lastFailureClass: 'CONSTRAINT_VIOLATION', suspendedAt: new Date(), suspensionReason: 'PERMANENT' },
+    });
+    await enter(facilitator);
+    return occurrenceId;
   }
 
   /** Entrega a outbox da turma do contrato como o worker faria. */
@@ -673,6 +696,20 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       await enter(customerPayer);
       const notification = await h.db.client.notification.findFirstOrThrow({ where: { identityId: CUSTOMER_PAYER, authorizationId }, select: { id: true } });
       return { notificationId: notification.id };
+    }),
+    'sessão de facilitador com turmas de processamento': state(async () => {
+      for (const id of [WS_SCHED_READ, WS_SCHED_PAUSE, WS_SCHED_RESUME, WS_SCHED_RESCAN]) {
+        await linkedWorkspace(id);
+      }
+      await enter(facilitator);
+      await call('POST', `/facilitator/workspaces/${WS_SCHED_PAUSE}/scheduler/resume`);
+      await call('POST', `/facilitator/workspaces/${WS_SCHED_RESUME}/scheduler/pause`);
+    }),
+    'sessão de facilitador com competência suspensa': state(async () => ({ occurrenceId: await suspendedOccurrence() })),
+    'sessão de facilitador com competência agendada': state(async () => {
+      const { occurrenceId } = await activeAuthorization();
+      await enter(facilitator);
+      return { occurrenceId };
     }),
     'sessão de facilitador com cliente desativado': state(async () => {
       await h.db.client.userIdentity.update({ where: { id: CUSTOMER }, data: { status: 'DISABLED' } });

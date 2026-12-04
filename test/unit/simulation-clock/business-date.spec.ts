@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidBusinessDateError, MAX_BUSINESS_DATE, MIN_BUSINESS_DATE, parseBusinessDate } from '../../../src/simulation-clock/domain/business-date.js';
+import {
+  assertClockStep,
+  type BusinessDate,
+  ClockStepTooLargeError,
+  dayNumber,
+  InvalidBusinessDateError,
+  MAX_BUSINESS_DATE,
+  MAX_CLOCK_STEP_DAYS,
+  MIN_BUSINESS_DATE,
+  parseBusinessDate,
+} from '../../../src/simulation-clock/domain/business-date.js';
 
 describe('data de negócio simulada', () => {
   it.each(['2000-01-01', '2099-12-31', '2024-02-29', '2000-02-29', '2027-01-31', '2027-04-30', '2026-11-25'])('aceita %s sem alterar', (raw) => {
@@ -39,5 +49,42 @@ describe('data de negócio simulada', () => {
     expect(error.message).toContain(MIN_BUSINESS_DATE);
     expect(error.message).toContain(MAX_BUSINESS_DATE);
     expect(error.message).not.toContain('1999-12-31');
+  });
+});
+
+describe('passo máximo do relógio (DEV-061)', () => {
+  const d = (raw: string): BusinessDate => parseBusinessDate(raw);
+
+  it('366 dias', () => {
+    expect(MAX_CLOCK_STEP_DAYS).toBe(366);
+  });
+
+  it.each([
+    ['exatamente 366 dias, atravessando 29 de fevereiro', '2027-03-01', '2028-03-01'],
+    ['366 dias em ano comum', '2026-01-01', '2027-01-02'],
+    ['um dia', '2099-12-30', '2099-12-31'],
+    ['mesma data', '2027-01-01', '2027-01-01'],
+    ['retrocesso de décadas', '2099-12-31', '2000-01-01'],
+  ])('aceita %s', (_label, from, to) => {
+    expect(() => assertClockStep(d(from), d(to))).not.toThrow();
+  });
+
+  it.each([
+    ['367 dias', '2026-01-01', '2027-01-03'],
+    ['um ano bissexto mais um dia', '2027-03-01', '2028-03-02'],
+    ['de ponta a ponta da faixa', '2000-01-01', '2099-12-31'],
+  ])('recusa %s, sem citar as datas', (_label, from, to) => {
+    expect(() => assertClockStep(d(from), d(to))).toThrow(ClockStepTooLargeError);
+    try {
+      assertClockStep(d(from), d(to));
+    } catch (error) {
+      expect((error as Error).message).not.toContain(from);
+      expect((error as Error).message).not.toContain(to);
+    }
+  });
+
+  it('distância em dias pelo calendário, sem fuso', () => {
+    expect(dayNumber(d('2028-03-01')) - dayNumber(d('2027-03-01'))).toBe(366);
+    expect(dayNumber(d('2000-01-02')) - dayNumber(d('2000-01-01'))).toBe(1);
   });
 });

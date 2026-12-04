@@ -276,7 +276,9 @@ describe('recuperação do PIX Automático (PostgreSQL real)', () => {
       const reply = await retry(id);
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
       expect(reply.body).toMatchObject({ occurrenceId: id, status: 'DUE', recovery: { series: 2, attempts: 0, nextAttemptAt: null, suspended: false, suspendedAt: null, suspensionReason: null, lastFailureClass: 'CONTENTION' } });
-      expect(reply.text).not.toContain(s.payer.person.email);
+      // Mesma visão da lista do facilitador (DEV-061, P5): e-mails das partes, nunca CPF.
+      expect(reply.body['authorization']).toMatchObject({ payerEmail: s.payer.person.email, receiverEmail: s.receiver.person.email });
+      expect(reply.text).not.toContain(s.payer.cpf);
       const [audit] = await kit.audits(s.workspaceId, 'PIX_AUTOMATIC_OCCURRENCE_RETRY');
       expect(audit).toMatchObject({ actorType: 'IDENTITY', resourceId: id });
       // Pedido de ciclo imediato gravado com a correlação da requisição.

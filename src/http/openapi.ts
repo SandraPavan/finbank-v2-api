@@ -546,7 +546,7 @@ export const OPENAPI_DOCUMENT = {
         requestBody: { required: true, content: json('SimulationClockChange') },
         responses: {
           200: { description: 'Data vigente após a alteração', headers: CORRELATION, content: json('SimulationClock') },
-          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'CLOCK_CONFLICT', 'WORKSPACE_ARCHIVED', 'CLOCK_DATE_INVALID'),
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'CLOCK_CONFLICT', 'WORKSPACE_ARCHIVED', 'CLOCK_DATE_INVALID', 'CLOCK_STEP_TOO_LARGE'),
         },
       },
     },
@@ -1536,6 +1536,12 @@ export const OPENAPI_DOCUMENT = {
           oneOf: [{ $ref: '#/components/schemas/PixAutomaticRecovery' }, { type: 'null' }],
           description: 'Série de tentativas técnicas, só para o facilitador; null se a ocorrência nunca falhou tecnicamente',
         },
+        authorization: { $ref: '#/components/schemas/PixAutomaticFacilitatorAuthorization' },
+      }),
+      PixAutomaticFacilitatorAuthorization: fields({
+        description: { type: 'string', maxLength: 140, description: 'Descrição da autorização' },
+        payerEmail: { type: 'string', description: 'E-mail do pagador (o facilitador já o vê na lista de clientes); sem nome, CPF nem chave' },
+        receiverEmail: { type: 'string', description: 'E-mail do recebedor' },
       }),
       PixAutomaticRecovery: fields({
         series: { type: 'integer', minimum: 1, description: 'Série vigente; cada nova série pedida pelo facilitador soma um' },

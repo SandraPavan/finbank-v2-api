@@ -93,8 +93,30 @@ function toRecovery(row: RecoveryRow): StoredRecovery | null {
   });
 }
 
-function toWorkspaceOccurrence(row: OccurrenceRow & RecoveryRow): StoredWorkspaceOccurrence {
-  return Object.freeze({ ...toOccurrence(row), recovery: toRecovery(row) });
+interface PartiesRow {
+  description: string;
+  payerEmail: string;
+  receiverEmail: string;
+}
+
+/**
+ * Visão do facilitador (DEV-061, P5): série técnica, descrição e e-mail das partes, que o facilitador vinculado já vê na
+ * lista de clientes. Sem nome, CPF ou chave. Junções sempre no mesmo workspace.
+ */
+const FACILITATOR_FROM = Prisma.sql`
+  ${RECOVERY_COLUMNS}, a."description" AS "description", pi."email" AS "payerEmail", ri."email" AS "receiverEmail"
+    FROM "pix_automatic_occurrence" o
+    JOIN "pix_automatic_authorization" a ON a."id" = o."authorization_id" AND a."workspace_id" = o."workspace_id"
+    JOIN "user_identity" pi ON pi."id" = a."payer_identity_id" AND pi."workspace_id" = a."workspace_id"
+    JOIN "user_identity" ri ON ri."id" = a."receiver_identity_id" AND ri."workspace_id" = a."workspace_id"
+    LEFT JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id" AND r."workspace_id" = o."workspace_id"`;
+
+function toWorkspaceOccurrence(row: OccurrenceRow & RecoveryRow & PartiesRow): StoredWorkspaceOccurrence {
+  return Object.freeze({
+    ...toOccurrence(row),
+    recovery: toRecovery(row),
+    authorization: Object.freeze({ description: row.description, payerEmail: row.payerEmail, receiverEmail: row.receiverEmail }),
+  });
 }
 
 function toOccurrence(row: OccurrenceRow): StoredOccurrence {
@@ -271,9 +293,8 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
 
   listForWorkspace(workspaceId: string, status: OccurrenceStatus | null, limit: number, after: OccurrencePosition | null): Promise<readonly StoredWorkspaceOccurrence[]> {
     return this.guard(async () => {
-      const rows = await this.client.$queryRaw<(OccurrenceRow & RecoveryRow)[]>`
-        SELECT ${COLUMNS}, ${RECOVERY_COLUMNS} FROM "pix_automatic_occurrence" o
-          LEFT JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id" AND r."workspace_id" = o."workspace_id"
+      const rows = await this.client.$queryRaw<(OccurrenceRow & RecoveryRow & PartiesRow)[]>`
+        SELECT ${COLUMNS}, ${FACILITATOR_FROM}
          WHERE o."workspace_id" = ${workspaceId}::uuid ${byStatus(status)} ${continuation(after)}
          ORDER BY o."due_date" DESC, o."id" DESC LIMIT ${limit}`;
       return rows.map(toWorkspaceOccurrence);
@@ -420,9 +441,8 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
         });
         // O worker tenta no próximo ciclo imediato, pela transação de compromisso normal, com esta correlação.
         await requestCycleWithin(tx, access.workspaceId, correlationId);
-        const [row] = await tx.$queryRaw<(OccurrenceRow & RecoveryRow)[]>`
-          SELECT ${COLUMNS}, ${RECOVERY_COLUMNS} FROM "pix_automatic_occurrence" o
-            LEFT JOIN "pix_automatic_retry" r ON r."occurrence_id" = o."id" AND r."workspace_id" = o."workspace_id"
+        const [row] = await tx.$queryRaw<(OccurrenceRow & RecoveryRow & PartiesRow)[]>`
+          SELECT ${COLUMNS}, ${FACILITATOR_FROM}
            WHERE o."id" = ${occurrenceId}::uuid AND o."workspace_id" = ${access.workspaceId}::uuid`;
         if (row === undefined) {
           throw new IdentityError('ACCESS_CHECK_FAILED');

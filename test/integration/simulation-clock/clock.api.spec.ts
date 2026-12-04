@@ -27,6 +27,12 @@ describe('relógio simulado (PactumJS, PostgreSQL real)', () => {
   const grant = (p: Person, who: Person = f) =>
     h.db.client.workspaceMembership.create({ data: { workspaceId: p.workspaceId ?? '', identityId: who.id, role: 'FACILITATOR', status: 'ACTIVE' } });
   const iso = (d: Date): string => d.toISOString().slice(0, 10);
+  const today = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const plusDays = (date: string, days: number): string => {
+    const value = new Date(`${date}T00:00:00Z`);
+    value.setUTCDate(value.getUTCDate() + days);
+    return value.toISOString().slice(0, 10);
+  };
 
   function problem(reply: Reply, status: number, code: string): void {
     expect({ status: reply.status, code: reply.body['code'] }).toEqual({ status, code });
@@ -88,17 +94,52 @@ describe('relógio simulado (PactumJS, PostgreSQL real)', () => {
     const started = Date.now();
     expect((await change(0, '2027-04-30')).body).toEqual({ workspaceId: a.workspaceId, date: '2027-04-30', revision: 1, timeZone: 'America/Sao_Paulo' });
     expect((await change(1, '2001-01-01')).body).toMatchObject({ date: '2001-01-01', revision: 2 });
-    expect((await change(2, '2099-12-31')).body).toMatchObject({ date: '2099-12-31', revision: 3 });
+    expect((await change(2, '2001-12-31')).body).toMatchObject({ date: '2001-12-31', revision: 3 });
     expect((await change(3, '2000-01-01')).body).toMatchObject({ date: '2000-01-01', revision: 4 });
     expect((await desk.api('GET', path())).body).toMatchObject({ date: '2000-01-01', revision: 4 });
     const rows = await revisions();
     expect(rows.map((r) => [r.revision, iso(r.businessDate), r.createdBy])).toEqual([
       [1, '2027-04-30', f.id],
       [2, '2001-01-01', f.id],
-      [3, '2099-12-31', f.id],
+      [3, '2001-12-31', f.id],
       [4, '2000-01-01', f.id],
     ]);
     rows.forEach((r) => expect(Math.abs(r.createdAt.getTime() - started)).toBeLessThan(60_000));
+  });
+
+  describe('passo máximo (DEV-061)', () => {
+    it('avançar 366 dias grava; 367 é 422 sem eco, sem revisão nem auditoria', async () => {
+      const refused = await change(0, plusDays(today(), 367));
+      problem(refused, 422, 'CLOCK_STEP_TOO_LARGE');
+      expect(Object.keys(refused.body).sort()).toEqual(['code', 'correlationId', 'status', 'title', 'type']);
+      expect(refused.text).not.toContain(plusDays(today(), 367));
+      expect(await revisions()).toEqual([]);
+      expect(await audits()).toEqual([]);
+      expect((await change(0, plusDays(today(), 366))).body).toMatchObject({ date: plusDays(today(), 366), revision: 1 });
+      expect(await audits()).toHaveLength(1);
+    });
+
+    it('o limite vale a partir da data vigente; retroceder de ponta a ponta da faixa é aceito; 2099-12-31 é alcançável em passos', async () => {
+      expect((await change(0, '2099-12-31')).status).toBe(422);
+      let revision = 0;
+      let current = today();
+      while (current !== '2099-12-31') {
+        const next = plusDays(current, 366) > '2099-12-31' ? '2099-12-31' : plusDays(current, 366);
+        const reply = await change(revision, next);
+        expect(reply.status).toBe(200);
+        revision = reply.body['revision'] as number;
+        current = next;
+      }
+      problem(await change(revision, '2100-01-01'), 422, 'CLOCK_DATE_INVALID');
+      expect((await change(revision, '2000-01-01')).body).toMatchObject({ date: '2000-01-01', revision: revision + 1 });
+      problem(await change(revision + 1, '2001-01-02'), 422, 'CLOCK_STEP_TOO_LARGE');
+      expect((await change(revision + 1, '2001-01-01')).body).toMatchObject({ date: '2001-01-01' });
+    });
+
+    it('base antiga com data distante continua sendo conflito', async () => {
+      await change(0, plusDays(today(), 10));
+      problem(await change(0, '2099-12-31'), 409, 'CLOCK_CONFLICT');
+    });
   });
 
   it('base diferente da vigente é 409 sem gravar', async () => {
@@ -110,7 +151,8 @@ describe('relógio simulado (PactumJS, PostgreSQL real)', () => {
   });
 
   it('vinte gravações simultâneas com a mesma base: uma vence', async () => {
-    const replies = await Promise.all(Array.from({ length: 20 }, (_, i) => change(0, `2030-01-${String(i + 1).padStart(2, '0')}`)));
+    // Datas dentro do passo máximo a partir da data inicial (hoje): a disputa é só pela revisão.
+    const replies = await Promise.all(Array.from({ length: 20 }, (_, i) => change(0, plusDays(today(), i + 1))));
     const won = replies.filter((r) => r.status === 200);
     expect(won).toHaveLength(1);
     replies.filter((r) => r.status !== 200).forEach((r) => problem(r, 409, 'CLOCK_CONFLICT'));
@@ -253,15 +295,16 @@ describe('relógio simulado (PactumJS, PostgreSQL real)', () => {
     await change(0, '2027-01-01');
     expect(await service.today(a.workspaceId ?? '')).toEqual({ date: '2027-01-01', revision: 1 });
     expect(await service.today(b.workspaceId ?? '')).toEqual(initialB);
-    expect((await change(0, '2031-05-05', desk, b)).body).toMatchObject({ revision: 1 });
+    expect((await change(0, '2027-05-05', desk, b)).body).toMatchObject({ revision: 1 });
     expect(await service.today(a.workspaceId ?? '')).toEqual({ date: '2027-01-01', revision: 1 });
     await expect(service.today(randomUUID())).rejects.toBeInstanceOf(ClockWorkspaceNotFoundError);
   });
 
   it('tempo real continua governando sessão, limite de tentativas e auditoria', async () => {
     const started = Date.now();
-    await change(0, '2099-12-31');
-    await change(1, '2000-01-01');
+    // Maior avanço aceito e retrocesso até o início da faixa.
+    expect((await change(0, plusDays(today(), 366))).status).toBe(200);
+    expect((await change(1, '2000-01-01')).status).toBe(200);
     expect((await desk.api('GET', path())).status).toBe(200);
     const sessions = await h.db.client.userSession.findMany({ where: { identityId: f.id, revokedAt: null } });
     expect(sessions.length).toBeGreaterThan(0);

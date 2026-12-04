@@ -238,7 +238,11 @@ describe('ocorrências por competência (PostgreSQL real)', () => {
       const list = await desk.api('GET', `/facilitator/workspaces/${s.workspaceId}/pix/automatic/occurrences`);
       expect(list.status).toBe(200);
       expect((list.body['items'] as Record<string, unknown>[]).map((o) => o['authorizationId'])).toEqual([id]);
-      expect(JSON.stringify(list.body)).not.toMatch(new RegExp(`${s.payer.cpf}|${s.receiver.cpf}|Assinatura`));
+      // P5 (DEV-061): descrição e e-mail das partes, no mesmo workspace; nunca CPF, nome ou chave, nem dados de outra turma.
+      expect((list.body['items'] as Record<string, unknown>[]).map((o) => o['authorization'])).toEqual([
+        { description: 'Assinatura', payerEmail: s.payer.person.email, receiverEmail: s.receiver.person.email },
+      ]);
+      expect(JSON.stringify(list.body)).not.toMatch(new RegExp(`${s.payer.cpf}|${s.receiver.cpf}|${elsewhere.payer.person.email}|${elsewhere.receiver.person.email}|Pessoa`));
       problem(await desk.api('GET', `/facilitator/workspaces/${elsewhere.workspaceId}/pix/automatic/occurrences`), 404, 'RESOURCE_NOT_FOUND');
       problem(await rescan(desk, elsewhere.workspaceId), 404, 'RESOURCE_NOT_FOUND');
       problem(await receiver.api('GET', `/facilitator/workspaces/${s.workspaceId}/pix/automatic/occurrences`), 403, 'ACCESS_DENIED');

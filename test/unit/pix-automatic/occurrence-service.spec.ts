@@ -25,6 +25,8 @@ const stored = (id: string, due: string): StoredOccurrence => ({
   statusChangedBy: null, createdAt: new Date('2026-12-03T10:00:00.000Z'), statusChangedAt: null, amountChangedAt: null, operationId: null, rejectionReason: null,
 });
 
+const PARTIES = { description: 'Mensalidade', payerEmail: 'pagador@example.test', receiverEmail: 'recebedor@example.test' };
+
 const SUSPENDED: StoredRecovery = {
   series: 1, attempts: 3, lastFailureClass: 'CONTENTION', lastFailureAt: new Date('2026-12-03T10:05:00.000Z'), nextAttemptAt: null,
   suspendedAt: new Date('2026-12-03T10:05:00.000Z'), suspensionReason: 'EXHAUSTED',
@@ -34,8 +36,8 @@ function service(options: { party?: boolean; adjust?: (rule: (s: AdjustSnapshot)
   const store: PixAutomaticOccurrenceStore = {
     listForParty: (_w, _i, _a, _s, limit) =>
       Promise.resolve(options.party === false ? null : [stored(OCC, '2027-03-05'), stored('77777777-7777-4777-8777-777777777777', '2027-02-05')].slice(0, limit)),
-    listForWorkspace: () => Promise.resolve([{ ...stored(OCC, '2027-03-05'), recovery: SUSPENDED }, { ...stored('77777777-7777-4777-8777-777777777777', '2027-02-05'), recovery: null }]),
-    retry: () => Promise.resolve(options.retry ?? { kind: 'RECORDED', occurrence: { ...stored(OCC, '2027-03-05'), status: 'DUE', recovery: { ...SUSPENDED, series: 2, attempts: 0, suspendedAt: null, suspensionReason: null } } }),
+    listForWorkspace: () => Promise.resolve([{ ...stored(OCC, '2027-03-05'), recovery: SUSPENDED, authorization: PARTIES }, { ...stored('77777777-7777-4777-8777-777777777777', '2027-02-05'), recovery: null, authorization: PARTIES }]),
+    retry: () => Promise.resolve(options.retry ?? { kind: 'RECORDED', occurrence: { ...stored(OCC, '2027-03-05'), status: 'DUE', recovery: { ...SUSPENDED, series: 2, attempts: 0, suspendedAt: null, suspensionReason: null }, authorization: PARTIES } }),
     adjust: (_a, _id, rule) => Promise.resolve(options.adjust?.(rule) ?? { kind: 'NOT_FOUND' }),
     rescan: () => Promise.resolve(options.rescan ?? { kind: 'DONE', counts: { generated: 2, due: 1, scheduled: 0 } }),
   };
@@ -94,6 +96,7 @@ describe('serviço das ocorrências', () => {
 
   it('facilitador vê a série técnica em texto, sem dado pessoal; nunca falhou: null (D59)', async () => {
     const page = await service().listForWorkspace({ ...access, role: 'FACILITATOR' }, {});
+    expect(page.items.map((i) => i.authorization)).toEqual([PARTIES, PARTIES]);
     expect(page.items.map((i) => i.recovery)).toEqual([
       { series: 1, attempts: 3, lastFailureClass: 'CONTENTION', lastFailureAt: '2026-12-03T10:05:00.000Z', nextAttemptAt: null, suspended: true, suspendedAt: '2026-12-03T10:05:00.000Z', suspensionReason: 'EXHAUSTED' },
       null,
