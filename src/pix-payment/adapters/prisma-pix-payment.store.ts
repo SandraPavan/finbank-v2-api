@@ -1,3 +1,4 @@
+import { countIntegrityRefusal, countPixPayment } from '../../observability/metrics.js';
 import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
@@ -125,6 +126,13 @@ export class PrismaPixPaymentStore implements PixPaymentStore {
       markOutcome(result.kind === 'RECORDED'
         ? { result: result.replayed ? 'REPLAYED' : result.payment.status, code: result.payment.rejectionReason, operationId: result.payment.id, modality: result.payment.modality }
         : { result: result.kind });
+      // Métricas (DEV-063): só resultado novo; a repetição idempotente devolve o anterior sem contar de novo.
+      if (result.kind === 'RECORDED' && !result.replayed) {
+        countPixPayment(result.payment.status, result.payment.rejectionReason, result.payment.modality);
+        if (result.payment.rejectionReason === 'INTEGRITY_HOLD') {
+          countIntegrityRefusal('PIX_PAYMENT');
+        }
+      }
       return result;
     });
   }

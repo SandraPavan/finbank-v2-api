@@ -88,9 +88,11 @@ Copie `.env.example` para `.env` (ignorado pelo Git) e ajuste localmente. Nunca 
 | `TRACE_SAMPLE_RATIO` | `1` | De 0 a 1 (até quatro casas): fração de traces novos amostrados quando há exportação |
 | `LOG_EXPORTER` | `none` | `none` ou `otlp`. Com `otlp`, cada linha de log também vai ao Collector do ambiente (DEV-062); a saída padrão não muda |
 | `LOG_OTLP_ENDPOINT` | — | Obrigatória com `otlp`, com as mesmas regras de `TRACE_OTLP_ENDPOINT` (por exemplo `http://otel-collector:4318/v1/logs`) |
+| `METRIC_EXPORTER` | `none` | `none` ou `otlp`. Com `otlp`, as métricas da aplicação vão ao Collector do ambiente a cada 15 s (DEV-063) |
+| `METRIC_OTLP_ENDPOINT` | — | Obrigatória com `otlp`, com as mesmas regras de `TRACE_OTLP_ENDPOINT` (por exemplo `http://otel-collector:4318/v1/metrics`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` ou `silent` (desliga); nível mínimo dos logs estruturados. Inválido encerra com código 1 |
 
-O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as três `TRACE_*`, as duas `LOG_*` de exportação e as variáveis abaixo. Valor fora do limite encerra com código 1, sem ecoar o valor.
+O worker (DEV-056) lê `DATABASE_URL`, `FINBANK_ENVIRONMENT`, `LOG_LEVEL`, as três `TRACE_*`, as duas `LOG_*` de exportação, as duas `METRIC_*` e as variáveis abaixo. Valor fora do limite encerra com código 1, sem ecoar o valor.
 
 | Variável | Padrão | Regra |
 |---|---|---|
@@ -142,6 +144,31 @@ Com `LOG_EXPORTER=otlp`, a API e o worker enviam cada linha de log também ao Co
 - **Mesmo conteúdo:** o corpo do registro é exatamente a linha JSON da saída padrão, depois da lista de permissão (`src/observability/otlp-logs.ts`, chamado pelo `JsonLog`). Nenhum campo novo; único atributo `level`, para índice de baixa cardinalidade. O recurso traz só `service.name` e o ambiente; o `traceId` vem do contexto ativo.
 - **Falha:** envio em lote e assíncrono (`BatchLogRecordProcessor`, fila de 2048 registros, 2 s por envio). Collector fora do ar, lento ou com erro não muda respostas, saldos, lançamentos, auditoria nem a saída padrão; registros que não couberem na fila são descartados.
 - **Testes:** `test/unit/observability/otlp-logs.spec.ts` (corpo, atributo, trace, falha e configuração) e `test/integration/observability/logs.process.spec.ts` (build real num processo filho, receptor OTLP local em `127.0.0.1`, PostgreSQL real, varredura de segredos no que foi enviado e as três falhas do destino).
+
+## Métricas da aplicação (DEV-063)
+
+Com `METRIC_EXPORTER=otlp`, a API e o worker enviam métricas por OTLP ao Collector do próprio ambiente a cada 15 s (`@opentelemetry/sdk-metrics` 3.1.1 e `@opentelemetry/exporter-metrics-otlp-http` 0.301.2, carregados pelo preload). Padrão desligado. Sem rota `/metrics`.
+
+| Métrica (OpenTelemetry) | Tipo | Atributos |
+|---|---|---|
+| `finbank.http.server.request.duration` (s) | histograma | método, rota declarada (ou `unmatched`), classe de status (`2xx` a `5xx`) |
+| `finbank.persistence.failures` | contador | classe da falha (`TEMPORARY_UNAVAILABLE` na API; classes da DEV-058 no worker) |
+| `finbank.pix.payments` | contador | resultado, motivo (`NONE` quando concluído), modalidade |
+| `finbank.educational_credits` | contador | resultado |
+| `finbank.integrity.refusals` | contador | tipo de operação (`PIX_PAYMENT`, `EDUCATIONAL_CREDIT`, `PIX_AUTOMATIC`) |
+| `finbank.workspace.preparations` | contador | resultado (`FAILED` para falha técnica) |
+| `finbank.pix_automatic.executions` | contador | resultado, motivo |
+| `finbank.outbox.deliveries` | contador | resultado |
+| `finbank.retries` | contador | tipo (`OCCURRENCE`, `OUTBOX`) |
+| `finbank.worker.cycles` | contador | resultado |
+| `finbank.worker.last_cycle_age` (s) | gauge | — |
+| `finbank.backlog` | gauge | fila (`OCCURRENCE_DUE`, `OCCURRENCE_SUSPENDED`, `OUTBOX_PENDING`, `OUTBOX_RETRY`), somada em todas as turmas |
+
+- **Cardinalidade:** cada instrumento aceita só os atributos da sua lista (`src/observability/metrics.ts`), de conjuntos fechados; o preload transforma a lista em views do SDK, que descartam qualquer outro atributo. Valor fora do formato restrito vira `OTHER`. Nunca turma, cliente, pagamento, trace, chave PIX, e-mail ou valor. As instrumentações automáticas de HTTP e `pg` não medem (medidor no-op e views de descarte).
+- **Onde se mede:** nos adaptadores, junto do resultado já anotado nos traces, depois da transação; no log de acesso HTTP; no laço do worker. Repetição idempotente não conta de novo. Domínio, aplicação e PaymentExecution não medem (teste de arquitetura).
+- **Filas:** o worker lê os totais a cada ciclo agendado, só com as métricas ligadas (consulta agregada, só leitura).
+- **Falha:** envio periódico e assíncrono, 2 s por envio; Collector fora do ar, lento ou com erro não muda respostas, saldos, lançamentos, auditoria nem logs. Métrica não substitui ledger, auditoria nem reconciliação.
+- **Testes:** `test/unit/observability/metrics.spec.ts` (lista, descarte, configuração), `test/integration/observability/metrics.process.spec.ts` (build real, receptor local, PostgreSQL real: contadores contra operações reais, varredura de identificadores, três falhas do destino) e o teste de métricas em `test/integration/pix-automatic/worker.process.spec.ts`.
 
 ## Persistência
 

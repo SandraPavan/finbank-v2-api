@@ -1,10 +1,12 @@
 // Laço do worker de PIX Automático (DEV-056): ciclo completo a cada intervalo e, entre ciclos, sondagem curta dos
 // pedidos de ciclo imediato da varredura (D50). Sem HTTP. O sinal de parada impede novos workspaces e novos ciclos; o
 // que já foi reivindicado é concluído antes de sair. Desde a DEV-059, a cada volta também entrega um lote da outbox
-// (notificações), inclusive com turmas pausadas. Tempo e espera injetáveis para os testes.
+// (notificações), inclusive com turmas pausadas. Desde a DEV-063, conta os ciclos e, se informado, atualiza os totais das
+// filas depois de cada ciclo agendado (métricas). Tempo e espera injetáveis para os testes.
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { EventLog } from '../../observability/log.js';
+import { countWorkerCycle } from '../../observability/metrics.js';
 import { type CycleReport, EXECUTION_OUTCOMES, type PixAutomaticProcessingService } from '../application/pix-automatic-processing.service.js';
 
 /** Pedidos de ciclo imediato lidos por sondagem. */
@@ -21,6 +23,8 @@ export interface WorkerLoopOptions {
   readonly newCorrelationId?: () => string;
   /** Entrega de um lote da outbox (DEV-059): contagens por resultado. Falha é registrada e o laço segue. */
   readonly deliver?: () => Promise<{ readonly outcomes: Readonly<Record<string, number>> }>;
+  /** Atualização dos totais das filas (DEV-063), depois de cada ciclo agendado. Falha é ignorada: só observação. */
+  readonly observeBacklog?: () => Promise<void>;
 }
 
 async function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -66,7 +70,9 @@ export async function runWorker(service: PixAutomaticProcessingService, options:
   const cycle = async (workspaceIds: readonly string[] | null, correlationId: string, kind: 'SCHEDULED' | 'WAKE'): Promise<void> => {
     try {
       report(options.log, await service.runCycle(workspaceIds, correlationId, shouldStop), kind);
+      countWorkerCycle('DONE');
     } catch (error) {
+      countWorkerCycle('FAILED');
       options.log.write('error', 'worker.cycle_failed', { correlationId, context: kind, result: 'FAILED', errorType: error instanceof Error ? error.name : 'unknown' });
     }
   };
@@ -77,6 +83,7 @@ export async function runWorker(service: PixAutomaticProcessingService, options:
     if (now() >= nextCycle) {
       await cycle(null, newCorrelationId(), 'SCHEDULED');
       nextCycle = now() + options.cycleMs;
+      await options.observeBacklog?.().catch(() => undefined);
     } else {
       try {
         for (const request of await service.consumeWakeRequests(WAKE_BATCH)) {
@@ -86,6 +93,7 @@ export async function runWorker(service: PixAutomaticProcessingService, options:
           await cycle([request.workspaceId], request.correlationId, 'WAKE');
         }
       } catch (error) {
+        countWorkerCycle('FAILED');
         options.log.write('error', 'worker.cycle_failed', { context: 'WAKE', result: 'FAILED', errorType: error instanceof Error ? error.name : 'unknown' });
       }
     }

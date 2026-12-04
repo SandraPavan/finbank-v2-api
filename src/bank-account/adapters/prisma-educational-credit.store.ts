@@ -5,6 +5,7 @@ import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { creditWithin, ensureContraAccount } from '../../payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionError } from '../../payment-execution/domain/errors.js';
+import { countEducationalCredit, countIntegrityRefusal } from '../../observability/metrics.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
@@ -31,6 +32,24 @@ export class PrismaEducationalCreditStore implements EducationalCreditStore {
   constructor(private readonly client: PrismaClient) {}
 
   async credit(access: WorkspaceAccess, input: CreditInput, correlationId: string): Promise<CreditResult> {
+    // Métricas (DEV-063): resultado novo por tipo; repetição idempotente não conta; falha técnica conta como FAILED.
+    let result: CreditResult;
+    try {
+      result = await this.creditIn(access, input, correlationId);
+    } catch (error) {
+      countEducationalCredit('FAILED');
+      throw error;
+    }
+    if (!(result.kind === 'CREDITED' && result.replayed)) {
+      countEducationalCredit(result.kind);
+    }
+    if (result.kind === 'INTEGRITY_HOLD') {
+      countIntegrityRefusal('EDUCATIONAL_CREDIT');
+    }
+    return result;
+  }
+
+  private async creditIn(access: WorkspaceAccess, input: CreditInput, correlationId: string): Promise<CreditResult> {
     const operationKey = creditOperationKey(access.identityId, input.idempotencyKey);
     try {
       return await this.client.$transaction(async (tx): Promise<CreditResult> => {

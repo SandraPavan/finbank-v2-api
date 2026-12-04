@@ -3,7 +3,7 @@
 import type { LogLevel } from '../observability/log.js';
 import type { DeliveryPolicy } from '../notifications/domain/delivery.js';
 import type { RecoveryPolicy } from '../pix-automatic/domain/recovery.js';
-import { InvalidConfigError, loadLogExportConfig, loadTraceConfig, type LogExportConfig, parseDatabaseUrl, parseEnvironmentKind, parseLogLevel, type TraceConfig } from './app-config.js';
+import { InvalidConfigError, loadLogExportConfig, loadMetricExportConfig, loadTraceConfig, type LogExportConfig, type MetricExportConfig, parseDatabaseUrl, parseEnvironmentKind, parseLogLevel, type TraceConfig } from './app-config.js';
 
 export const DEFAULT_WORKER_CYCLE_SECONDS = 30;
 export const DEFAULT_WORKER_LEASE_SECONDS = 60;
@@ -24,6 +24,8 @@ export interface WorkerConfig {
   readonly trace: TraceConfig;
   /** Cópia dos logs por OTLP (DEV-062): desligada por padrão. */
   readonly logExport: LogExportConfig;
+  /** Métricas por OTLP (DEV-063): desligadas por padrão. */
+  readonly metricExport: MetricExportConfig;
   /** Intervalo do ciclo completo, em segundos. */
   readonly cycleSeconds: number;
   /** Duração da reivindicação de uma ocorrência, pelo tempo real. */
@@ -56,6 +58,7 @@ export function loadWorkerConfig(env: Readonly<Record<string, string | undefined
     logLevel: parseLogLevel(env['LOG_LEVEL']),
     trace: loadTraceConfig(env),
     logExport: loadLogExportConfig(env),
+    metricExport: loadMetricExportConfig(env),
     cycleSeconds: bounded('WORKER_CYCLE_SECONDS', env['WORKER_CYCLE_SECONDS'], DEFAULT_WORKER_CYCLE_SECONDS, 1, 3_600),
     leaseSeconds: bounded('WORKER_LEASE_SECONDS', env['WORKER_LEASE_SECONDS'], DEFAULT_WORKER_LEASE_SECONDS, 1, 600),
     claimBatch: bounded('WORKER_CLAIM_BATCH', env['WORKER_CLAIM_BATCH'], DEFAULT_WORKER_CLAIM_BATCH, 1, 500),

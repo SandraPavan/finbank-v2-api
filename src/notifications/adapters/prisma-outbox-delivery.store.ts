@@ -6,6 +6,7 @@
 // um evento problemático chegue a um estado final em vez de ser desfeito sem registro. Nada aqui toca saldo, ledger ou
 // estado de domínio.
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
+import { countOutboxDelivery, countPersistenceFailure, countRetry } from '../../observability/metrics.js';
 import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { classifyFailure, type FailureClass, INCONSISTENT_STATE_CODE } from '../../shared/failure-class.js';
@@ -79,7 +80,11 @@ export class PrismaOutboxDeliveryStore implements OutboxDeliveryStore {
         state.claimed = event;
         return event === null ? null : inSpan('outbox.deliver', () => deliverWithin(tx, event, policy));
       }, this.transaction);
-      return state.claimed === null || outcome === null ? null : { eventId: state.claimed.id, outcome };
+      if (state.claimed === null || outcome === null) {
+        return null;
+      }
+      countDelivery(outcome);
+      return { eventId: state.claimed.id, outcome };
     } catch (error) {
       const event = state.claimed;
       if (event === null) {
@@ -87,7 +92,11 @@ export class PrismaOutboxDeliveryStore implements OutboxDeliveryStore {
         throw error;
       }
       const failure = classifyFailure(databaseErrorCode(error));
+      countPersistenceFailure(failure);
       const outcome = await inSpan('outbox.deliver', () => this.recordAbortedDelivery(event.id, policy, failure));
+      if (outcome !== null) {
+        countDelivery(outcome);
+      }
       return { eventId: event.id, outcome };
     }
   }
@@ -161,10 +170,19 @@ async function deliverWithin(tx: Tx, event: EventRow, policy: DeliveryPolicy): P
   } catch (error) {
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT outbox_delivery`;
     failure = classifyFailure(error instanceof InconsistentEventError ? INCONSISTENT_STATE_CODE : databaseErrorCode(error));
+    countPersistenceFailure(failure);
     outcome = await recordFailure(tx, event, policy, failure);
   }
   markOutcome({ result: outcome, code: failure, operationType: event.eventType, operationId: event.id, workspaceId: event.workspaceId, correlationId: event.correlationId });
   return outcome;
+}
+
+/** Métricas (DEV-063): entrega já confirmada, por resultado; nova tentativa agendada conta como retentativa. */
+function countDelivery(outcome: DeliveryOutcome): void {
+  countOutboxDelivery(outcome);
+  if (outcome === 'RETRY_WAIT') {
+    countRetry('OUTBOX');
+  }
 }
 
 async function recordFailure(tx: Tx, event: EventRow, policy: DeliveryPolicy, failure: FailureClass): Promise<'RETRY_WAIT' | 'FAILED'> {

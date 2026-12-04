@@ -50,6 +50,8 @@ export interface AppConfig {
   readonly trace: TraceConfig;
   /** Cópia dos logs por OTLP (DEV-062): desligada por padrão. */
   readonly logExport: LogExportConfig;
+  /** Métricas por OTLP (DEV-063): desligadas por padrão. */
+  readonly metricExport: MetricExportConfig;
 }
 
 export interface TraceConfig {
@@ -65,6 +67,9 @@ export interface LogExportConfig {
   /** Só com `otlp`: Collector do próprio ambiente (loopback ou nome de serviço sem ponto). */
   readonly endpoint: string | null;
 }
+
+/** Métricas (DEV-063): mesmas regras de destino da cópia dos logs. */
+export type MetricExportConfig = LogExportConfig;
 
 export class InvalidConfigError extends Error {
   readonly variable: string;
@@ -89,6 +94,7 @@ export function loadAppConfig(env: Readonly<Record<string, string | undefined>>)
     logLevel: parseLogLevel(env['LOG_LEVEL']),
     trace: loadTraceConfig(env),
     logExport: loadLogExportConfig(env),
+    metricExport: loadMetricExportConfig(env),
   };
 }
 
@@ -167,6 +173,16 @@ export function loadLogExportConfig(env: Readonly<Record<string, string | undefi
   const exporter = parseExporter('LOG_EXPORTER', env['LOG_EXPORTER']);
   const rawEndpoint = env['LOG_OTLP_ENDPOINT'];
   return { exporter, endpoint: exporter === 'none' ? null : otlpEndpoint('LOG_OTLP_ENDPOINT', rawEndpoint) };
+}
+
+/**
+ * Métricas por OTLP (DEV-063), lidas pelo preload de telemetria: mesmas regras de destino dos traces e dos logs. Só
+ * instrumentos `finbank.*` com atributos de conjuntos fechados (`src/observability/metrics.ts`).
+ */
+export function loadMetricExportConfig(env: Readonly<Record<string, string | undefined>>): MetricExportConfig {
+  const exporter = parseExporter('METRIC_EXPORTER', env['METRIC_EXPORTER']);
+  const rawEndpoint = env['METRIC_OTLP_ENDPOINT'];
+  return { exporter, endpoint: exporter === 'none' ? null : otlpEndpoint('METRIC_OTLP_ENDPOINT', rawEndpoint) };
 }
 
 function parseExporter(variable: string, raw: string | undefined): 'none' | 'otlp' {

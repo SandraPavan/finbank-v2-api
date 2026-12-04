@@ -611,6 +611,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
       'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
+      'pix-automatic/adapters/prisma-worker-backlog.reader.ts',
       'pix-automatic/adapters/transaction-checks.ts',
       'pix-automatic/application/pix-automatic-authorization.service.ts',
       'pix-automatic/application/pix-automatic-occurrence.service.ts',
@@ -682,7 +683,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
   it('worker (DEV-056): laço sem NestJS, Prisma nem HTTP; entrada com composição manual dos mesmos adaptadores, sem porta', () => {
     for (const file of module.filter((f) => f.path.startsWith('pix-automatic/worker/'))) {
       for (const spec of imports(file.text)) {
-        expect(spec, file.path).toMatch(/^node:(crypto|fs|os|path|timers\/promises)$|^\.\.\/application\/pix-automatic-processing\.service\.js$|^\.\.\/\.\.\/observability\/log\.js$/);
+        expect(spec, file.path).toMatch(/^node:(crypto|fs|os|path|timers\/promises)$|^\.\.\/application\/pix-automatic-processing\.service\.js$|^\.\.\/\.\.\/observability\/(log|metrics)\.js$/);
       }
     }
     const worker = files.find((f) => f.path === 'worker.ts')?.text ?? '';
@@ -815,8 +816,20 @@ describe('arquitetura dos logs (DEV-046)', () => {
   });
 
   it('só o preload inicia o SDK, registra instrumentações e cria exporter', () => {
-    const sdk = files.filter((f) => imports(f.text).some((s) => /^@opentelemetry\/(sdk-trace|exporter-|instrumentation|context-async-hooks|resources|core)/.test(s))).map((f) => f.path).sort();
+    const sdk = files.filter((f) => imports(f.text).some((s) => /^@opentelemetry\/(sdk-|exporter-|instrumentation|context-async-hooks|resources|core)/.test(s))).map((f) => f.path).sort();
     expect(sdk).toEqual(['observability/attribute-filter.ts', 'start-telemetry.ts']);
+  });
+
+  it('métricas (DEV-063): domínio e aplicação nunca medem; só adaptadores, a fronteira HTTP, o laço do worker e o preload', () => {
+    const users = files.filter((f) => imports(f.text).some((s) => /\/observability\/metrics\.js$/.test(s))).map((f) => f.path).sort();
+    expect(users).toEqual([
+      'bank-account/adapters/prisma-educational-credit.store.ts', 'http/access-log.ts', 'notifications/adapters/prisma-outbox-delivery.store.ts',
+      'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts', 'pix-automatic/adapters/prisma-worker-backlog.reader.ts',
+      'pix-automatic/worker/run-worker.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts', 'start-telemetry.ts', 'worker.ts',
+      'workspace-preparation/adapters/prisma-workspace-preparation.store.ts',
+    ]);
+    // O núcleo financeiro só é observado pelos chamadores, nunca instrumentado nem alterado.
+    expect(users.filter((p) => /\/(domain|application)\/|payment-execution\//.test(p))).toEqual([]);
   });
 
   it('a anotação de resultado só é usada pelos controllers (pasta http) e pela guarda de acesso', () => {

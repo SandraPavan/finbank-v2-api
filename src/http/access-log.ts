@@ -1,6 +1,7 @@
 // Log de acesso e resultado de domínio por requisição (DEV-046): uma linha `http.request` ao terminar a resposta.
 // Os módulos não registram logs (teste de arquitetura): o controller só anota o resultado aqui, e a fronteira HTTP escreve.
 import type { EventLog } from '../observability/log.js';
+import { countPersistenceFailure, recordHttpRequest } from '../observability/metrics.js';
 import { activeSpan, markOutcome, traceIds } from '../observability/tracing.js';
 import type { Span } from '@opentelemetry/api';
 import { type HttpRequest, type HttpResponse, isApiPath } from './http-types.js';
@@ -65,15 +66,23 @@ export function accessLog(log: EventLog): (request: HttpRequest, response: HttpR
     (response as FinishingResponse).on('finish', () => {
       const outcome = OUTCOMES.get(request);
       const status = (response as FinishingResponse).statusCode;
+      const elapsedNs = Number(process.hrtime.bigint() - started);
+      const route = routeOf(request);
+      const code = outcome?.code ?? problemCodeOf(request);
+      // Métricas (DEV-063): rota declarada (ou `unmatched`), nunca a URL recebida.
+      recordHttpRequest(request.method, route, status, elapsedNs / 1e9);
+      if (code === 'TEMPORARY_UNAVAILABLE') {
+        countPersistenceFailure('TEMPORARY_UNAVAILABLE');
+      }
       log.write(status >= 500 ? 'error' : 'info', 'http.request', {
         method: request.method,
-        route: routeOf(request),
+        route,
         status,
-        durationMs: Math.round(Number(process.hrtime.bigint() - started) / 1e5) / 10,
+        durationMs: Math.round(elapsedNs / 1e5) / 10,
         correlationId: correlationIdOf(request),
         ...traceIds(span),
         ...optional('workspaceId', WORKSPACES.get(request)),
-        ...optional('code', outcome?.code ?? problemCodeOf(request)),
+        ...optional('code', code),
         ...optional('result', outcome?.result),
         ...optional('operationId', outcome?.operationId),
         ...optional('modality', outcome?.modality),

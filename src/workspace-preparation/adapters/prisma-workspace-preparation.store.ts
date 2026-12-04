@@ -6,6 +6,7 @@ import type { AuditActor } from '../../audit/domain/audit.js';
 import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceModality } from '../../identity/domain/workspace-modality.js';
 import { creditWithin, ensureContraAccount, openCustomerAccount } from '../../payment-execution/adapters/prisma-payment-execution.store.js';
+import { countWorkspacePreparation } from '../../observability/metrics.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
@@ -76,6 +77,18 @@ export class PrismaWorkspacePreparationStore implements WorkspacePreparationStor
   constructor(private readonly client: PrismaClient) {}
 
   async prepare(input: PreparationInput): Promise<PreparationResult> {
+    // Métricas (DEV-063): resultado da preparação; falha técnica conta como FAILED (falha de provisionamento).
+    try {
+      const result = await this.prepareIn(input);
+      countWorkspacePreparation(result.kind);
+      return result;
+    } catch (error) {
+      countWorkspacePreparation('FAILED');
+      throw error;
+    }
+  }
+
+  private async prepareIn(input: PreparationInput): Promise<PreparationResult> {
     try {
       return await this.client.$transaction(async (tx): Promise<PreparationResult> => {
         await lockFacilitatorUse(tx, input.facilitatorId);

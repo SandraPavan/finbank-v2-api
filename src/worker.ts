@@ -14,6 +14,8 @@ import { PrismaPixAutomaticProcessingStore } from './pix-automatic/adapters/pris
 import { PixAutomaticProcessingService } from './pix-automatic/application/pix-automatic-processing.service.js';
 import { heartbeatWriter } from './pix-automatic/worker/heartbeat.js';
 import { runWorker } from './pix-automatic/worker/run-worker.js';
+import { PrismaWorkerBacklogReader } from './pix-automatic/adapters/prisma-worker-backlog.reader.js';
+import { setBacklog } from './observability/metrics.js';
 
 async function start(): Promise<void> {
   const config = loadWorkerConfig(process.env);
@@ -35,7 +37,16 @@ async function start(): Promise<void> {
       windowSeconds: config.recovery.windowSeconds,
     });
     const outbox = new OutboxDeliveryService(new PrismaOutboxDeliveryStore(prisma.client), { batch: config.outbox.batch, policy: config.outbox.policy });
-    await runWorker(service, { cycleMs: config.cycleSeconds * 1_000, wakePollMs: config.wakePollMs, log, heartbeat: heartbeatWriter(), deliver: () => outbox.deliver() }, stop.signal);
+    // Totais das filas só com as métricas ligadas (DEV-063): sem consulta extra quando nada é enviado.
+    const backlog = config.metricExport.exporter === 'otlp' ? new PrismaWorkerBacklogReader(prisma.client) : null;
+    await runWorker(service, {
+      cycleMs: config.cycleSeconds * 1_000,
+      wakePollMs: config.wakePollMs,
+      log,
+      heartbeat: heartbeatWriter(),
+      deliver: () => outbox.deliver(),
+      ...(backlog === null ? {} : { observeBacklog: async () => setBacklog(await backlog.read()) }),
+    }, stop.signal);
   } finally {
     await prisma.onModuleDestroy();
   }

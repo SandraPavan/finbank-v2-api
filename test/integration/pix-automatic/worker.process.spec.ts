@@ -2,7 +2,7 @@
 // de execução, com um receptor OTLP mínimo em 127.0.0.1 aberto pelo teste. Prova configuração recusada sem ecoar valores,
 // batimento e healthcheck, pagamento da ocorrência DUE pelo PaymentExecution (DEV-057), ciclo imediato pedido pela
 // varredura com a correlação dela nos spans e no log, falha do exportador sem mudar o processamento e encerramento
-// ordenado por SIGTERM.
+// ordenado por SIGTERM. Desde a DEV-063, as métricas do worker (ciclos, execuções, outbox, filas e idade do ciclo).
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { startApp } from '../authentication/http-support.js';
 import { type AuthHarness, authHarness } from '../authentication/support.js';
+import { ALLOWED_METRIC_ATTRIBUTES, MetricsReceiver } from '../observability/metrics-support.js';
 import { authorizationKit, formattedCpf } from './support.js';
 
 const OUT = resolve('node_modules/.cache/finbank-worker-test');
@@ -232,4 +233,49 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
     expect([await balance(s.payer.accountId), await balance(s.receiver.accountId)]).toEqual([2000n, 3000n]);
     expect(await h.db.client.paymentOperation.count({ where: { workspaceId: s.workspaceId, type: 'TRANSFER' } })).toBe(3);
   });
+
+  it('métricas (DEV-063): ciclos, execução paga, entrega da outbox, filas e idade do ciclo, sem turma nem identificador', async () => {
+    const receiver = new MetricsReceiver();
+    const endpoint = await receiver.start();
+    const s = await kit.scenario();
+    const receiverBrowser = await kit.signedIn(s.receiver.person);
+    const payerBrowser = await kit.signedIn(s.payer.person);
+    const desk = await kit.facilitatorOf(s.workspaceId);
+    await kit.setClock(desk, s.workspaceId, '2027-01-01');
+    const created = await receiverBrowser.api('POST', '/pix/automatic/authorizations', {
+      payerKeyType: 'CPF', payerKey: formattedCpf(s.payerKey.value), description: 'Assinatura', defaultAmount: '10.00', suggestedLimit: '20.00', dueDay: 5, startDate: '2027-01-10',
+    }, { 'idempotency-key': `worker-${randomUUID()}` });
+    const authorizationId = created.body['authorizationId'] as string;
+    expect((await payerBrowser.api('POST', `/pix/automatic/authorizations/${authorizationId}/approve`, { approvedLimit: '15.00' })).status).toBe(200);
+    await kit.credit(desk, s.workspaceId, s.payer, '50.00');
+    await kit.setClock(desk, s.workspaceId, '2027-02-05');
+
+    const worker = startWorker({
+      DATABASE_URL: inject('appDatabaseUrl'), FINBANK_ENVIRONMENT: 'ISOLATED', LOG_LEVEL: 'warn', METRIC_EXPORTER: 'otlp', METRIC_OTLP_ENDPOINT: `${endpoint}/v1/metrics`,
+      WORKER_CYCLE_SECONDS: '3600', WORKER_WAKE_POLL_MS: '100',
+    }, temp);
+    const WORKER = 'finbank-v2-worker';
+    try {
+      // Primeiro ciclo (partida) paga fevereiro; o laço entrega os eventos; o envio periódico (15 s) leva os totais.
+      expect(await until(() => receiver.value(WORKER, 'finbank.pix_automatic.executions', { 'finbank.result': 'COMPLETED', 'finbank.reason': 'NONE' }) >= 1
+        && receiver.value(WORKER, 'finbank.outbox.deliveries', { 'finbank.result': 'PROCESSED' }) >= 1, 30_000), worker.errors()).toBe(true);
+      expect(receiver.value(WORKER, 'finbank.worker.cycles', { 'finbank.result': 'DONE' })).toBeGreaterThanOrEqual(1);
+      expect(receiver.points(WORKER, 'finbank.backlog').map((p) => p.attributes['finbank.queue']).sort()).toEqual(['OCCURRENCE_DUE', 'OCCURRENCE_SUSPENDED', 'OUTBOX_PENDING', 'OUTBOX_RETRY']);
+      const age = receiver.points(WORKER, 'finbank.worker.last_cycle_age')[0]?.value;
+      expect(age !== undefined && age >= 0 && age < 60).toBe(true);
+      const points = receiver.points(WORKER);
+      expect(points.every((p) => Object.keys(p.attributes).every((key) => ALLOWED_METRIC_ATTRIBUTES.has(key)))).toBe(true);
+      expect(points[0]?.resource).toEqual({ 'service.name': WORKER, 'deployment.environment.name': 'ISOLATED' });
+    } finally {
+      const exited = new Promise<number | null>((done) => worker.child.once('exit', done));
+      worker.child.kill('SIGTERM');
+      expect(await exited).toBe(0);
+      await receiver.stop();
+    }
+    const exported = receiver.bodies.join('\n');
+    for (const secret of [s.workspaceId, authorizationId, s.receiver.person.email, s.payer.person.email, s.payerKey.value, inject('appDatabaseUrl')]) {
+      expect(exported).not.toContain(secret);
+    }
+    expect(await h.db.client.pixAutomaticOccurrence.count({ where: { workspaceId: s.workspaceId, status: 'COMPLETED' } })).toBe(1);
+  }, 120_000);
 });

@@ -8,6 +8,7 @@ import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { IdentityError } from '../../identity/domain/errors.js';
 import { insertOutboxEvent } from '../../notifications/adapters/insert-outbox-event.js';
 import type { OccurrenceFacts } from '../../notifications/domain/events.js';
+import { countIntegrityRefusal, countPersistenceFailure, countPixAutomaticExecution, countRetry } from '../../observability/metrics.js';
 import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { operationExistsWithin, transferWithin } from '../../payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionError } from '../../payment-execution/domain/errors.js';
@@ -95,9 +96,17 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
         // A transação de compromisso foi desfeita: nada foi pago nem gravado. A falha é registrada à parte; se nem isso
         // for possível, o ciclo conta a falha e o lease cobre a nova tentativa.
         const failure = classifyFailure(failureCode(error));
+        countPersistenceFailure(failure);
         result = await this.guard(() => this.client.$transaction((tx) => this.recordFailure(tx, claim, failure, correlationId), TRANSACTION));
       }
       markOutcome({ result: result.outcome, code: result.reason ?? null, workspaceId: claim.workspaceId, correlationId, ...(result.operationId === undefined ? {} : { operationId: result.operationId }) });
+      // Métricas (DEV-063): resultado já confirmado (fora da transação), sem turma nem ocorrência.
+      countPixAutomaticExecution(result.outcome, result.reason ?? null);
+      if (result.outcome === 'HELD') {
+        countIntegrityRefusal('PIX_AUTOMATIC');
+      } else if (result.outcome === 'RETRY_SCHEDULED') {
+        countRetry('OCCURRENCE');
+      }
       return result.outcome;
     });
   }

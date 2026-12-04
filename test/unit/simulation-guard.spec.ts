@@ -63,9 +63,10 @@ describe('guarda de simulação: dependências e configuração', () => {
       '@nestjs/common', '@nestjs/core', '@nestjs/platform-express',
       // Traces (DEV-047): SDK, instrumentações e exporter OTLP, que só aceita o Collector do próprio ambiente (TRACE_OTLP_ENDPOINT).
       // Cópia dos logs (DEV-062): SDK e exporter OTLP de logs, com o mesmo destino restrito (LOG_OTLP_ENDPOINT).
-      '@opentelemetry/api', '@opentelemetry/context-async-hooks', '@opentelemetry/core', '@opentelemetry/exporter-logs-otlp-http', '@opentelemetry/exporter-trace-otlp-http',
-      '@opentelemetry/instrumentation', '@opentelemetry/instrumentation-http', '@opentelemetry/instrumentation-pg',
-      '@opentelemetry/resources', '@opentelemetry/sdk-logs', '@opentelemetry/sdk-trace', '@opentelemetry/semantic-conventions',
+      // Métricas (DEV-063): SDK e exporter OTLP de métricas, com o mesmo destino restrito (METRIC_OTLP_ENDPOINT).
+      '@opentelemetry/api', '@opentelemetry/context-async-hooks', '@opentelemetry/core', '@opentelemetry/exporter-logs-otlp-http', '@opentelemetry/exporter-metrics-otlp-http',
+      '@opentelemetry/exporter-trace-otlp-http', '@opentelemetry/instrumentation', '@opentelemetry/instrumentation-http', '@opentelemetry/instrumentation-pg',
+      '@opentelemetry/resources', '@opentelemetry/sdk-logs', '@opentelemetry/sdk-metrics', '@opentelemetry/sdk-trace', '@opentelemetry/semantic-conventions',
       '@prisma/adapter-pg', '@prisma/client', 'reflect-metadata', 'rxjs',
     ]);
   });
@@ -84,7 +85,7 @@ describe('guarda de simulação: dependências e configuração', () => {
     loadAppConfig(env);
     expect([...read].sort()).toEqual([
       'COOKIE_TRANSPORT', 'DATABASE_URL', 'EDUCATIONAL_CREDIT_MAX_PER_ACCOUNT', 'EDUCATIONAL_CREDIT_MAX_PER_OPERATION', 'FINBANK_ENVIRONMENT',
-      'LOGIN_MAX_ATTEMPTS', 'LOGIN_MAX_RESTRICTION_SECONDS', 'LOGIN_RESTRICTION_SECONDS', 'LOGIN_WINDOW_MINUTES', 'LOG_EXPORTER', 'LOG_LEVEL', 'LOG_OTLP_ENDPOINT', 'PORT',
+      'LOGIN_MAX_ATTEMPTS', 'LOGIN_MAX_RESTRICTION_SECONDS', 'LOGIN_RESTRICTION_SECONDS', 'LOGIN_WINDOW_MINUTES', 'LOG_EXPORTER', 'LOG_LEVEL', 'LOG_OTLP_ENDPOINT', 'METRIC_EXPORTER', 'METRIC_OTLP_ENDPOINT', 'PORT',
       'SESSION_ABSOLUTE_MINUTES', 'SESSION_IDLE_MINUTES', 'TEMPORARY_CREDENTIAL_HOURS', 'TRACE_EXPORTER', 'TRACE_OTLP_ENDPOINT', 'TRACE_SAMPLE_RATIO',
     ]);
   });
@@ -102,7 +103,7 @@ describe('guarda de simulação: dependências e configuração', () => {
     });
     loadWorkerConfig(env);
     expect([...read].sort()).toEqual([
-      'DATABASE_URL', 'FINBANK_ENVIRONMENT', 'LOG_EXPORTER', 'LOG_LEVEL', 'LOG_OTLP_ENDPOINT', 'TRACE_EXPORTER', 'TRACE_OTLP_ENDPOINT', 'TRACE_SAMPLE_RATIO',
+      'DATABASE_URL', 'FINBANK_ENVIRONMENT', 'LOG_EXPORTER', 'LOG_LEVEL', 'LOG_OTLP_ENDPOINT', 'METRIC_EXPORTER', 'METRIC_OTLP_ENDPOINT', 'TRACE_EXPORTER', 'TRACE_OTLP_ENDPOINT', 'TRACE_SAMPLE_RATIO',
       'WORKER_CLAIM_BATCH', 'WORKER_CYCLE_SECONDS', 'WORKER_LEASE_SECONDS', 'WORKER_OUTBOX_ATTEMPTS', 'WORKER_OUTBOX_BATCH', 'WORKER_OUTBOX_RETRY_SECONDS',
       'WORKER_RECOVERY_WINDOW_SECONDS', 'WORKER_RETRY_ATTEMPTS', 'WORKER_RETRY_FIRST_DELAY_SECONDS', 'WORKER_RETRY_NEXT_DELAY_SECONDS', 'WORKER_WAKE_POLL_MS',
     ]);
