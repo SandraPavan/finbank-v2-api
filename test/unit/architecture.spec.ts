@@ -760,7 +760,17 @@ describe('arquitetura do BR Code', () => {
     }
     for (const file of module.filter((f) => f.path.startsWith('br-code/application/'))) {
       for (const spec of imports(file.text)) {
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/(domain\/pix-payment|application\/pix-payment\.service)\.js$/);
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/(domain\/pix-payment|application\/pix-payment\.service)\.js$|^\.\.\/\.\.\/education\/application\/defect-switch\.js$/);
+      }
+    }
+  });
+
+  it('porta de consulta educacional só na aplicação, no adaptador HTTP (status da resposta) e na composição do módulo', () => {
+    const users = module.filter((f) => imports(f.text).some((s) => /\/education\//.test(s))).map((f) => f.path).sort();
+    expect(users).toEqual(['br-code/application/br-code.service.ts', 'br-code/br-code.module.ts', 'br-code/http/br-code.controller.ts']);
+    for (const file of module) {
+      for (const spec of imports(file.text).filter((s) => /\/education\//.test(s))) {
+        expect(spec, file.path).toMatch(/\/education\/application\/defect-switch\.js$/);
       }
     }
   });

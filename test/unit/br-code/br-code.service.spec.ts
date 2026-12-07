@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BrCodeService,
   BrCodeServiceError,
@@ -11,6 +11,8 @@ import {
   type RecipientResolver,
 } from '../../../src/br-code/application/br-code.service.js';
 import { BrCodeError, decodeStaticBrCode, encodeStaticBrCode } from '../../../src/br-code/domain/br-code.js';
+import type { DefectSwitch } from '../../../src/education/application/defect-switch.js';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 import type { PreviewResult } from '../../../src/pix-payment/application/pix-payment.service.js';
 
@@ -26,7 +28,8 @@ function service(own: OwnKeyResult, resolved: PreviewResult, active = true) {
     workspaceActive: () => Promise.resolve(active),
   };
   const resolver: RecipientResolver = { preview: (...args) => (calls.push(['preview', ...args]), Promise.resolve(resolved)) };
-  return { brCodes: new BrCodeService(store, resolver), calls };
+  const defects = { isActive: vi.fn<DefectSwitch['isActive']>().mockResolvedValue(false) };
+  return { brCodes: new BrCodeService(store, resolver, defects), calls, defects };
 }
 
 function rejection(work: () => unknown): string[] {
@@ -107,5 +110,24 @@ describe('casos de uso do BR Code', () => {
     const cnpj = service(found, resolved);
     await expect(cnpj.brCodes.interpret(ACCESS, { payload: encodeStaticBrCode({ key: '00038166000105', amountCents: null, merchantName: 'X' }) })).rejects.toEqual(new BrCodeServiceError('KEY_NOT_FOUND'));
     expect(cnpj.calls).toEqual([]);
+  });
+
+  it('interpretação consulta a configuração educacional da turma do acesso, na operação declarada', async () => {
+    const { brCodes, defects } = service(found, resolved);
+    await brCodes.interpret(ACCESS, { payload: encodeStaticBrCode({ key: CPF, amountCents: null, merchantName: 'X' }) });
+    expect(defects.isActive).toHaveBeenCalledTimes(1);
+    const [scope, operation, id] = defects.isActive.mock.calls[0] as [{ workspaceId: string }, string, string];
+    expect(scope).toEqual({ workspaceId: ACCESS.workspaceId });
+    expect(operation).toBe('BR_CODE_INTERPRET');
+    expect(DEFECT_CATALOG.defects.map((d) => d.id)).toContain(id);
+  });
+
+  it('com a configuração padrão, um caractere alterado no código é inválido e nada é resolvido', async () => {
+    const payload = encodeStaticBrCode({ key: CPF, amountCents: null, merchantName: 'LOJA FICTICIA' });
+    const changed = payload.replace('LOJA FICTICIA', 'LOJA FICTICIO');
+    expect(changed).not.toBe(payload);
+    const { brCodes, calls } = service(found, resolved);
+    await expect(brCodes.interpret(ACCESS, { payload: changed })).rejects.toEqual(new BrCodeError('INVALID'));
+    expect(calls).toEqual([]);
   });
 });

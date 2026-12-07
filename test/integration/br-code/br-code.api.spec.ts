@@ -7,6 +7,7 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@open
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { crc16, decodeStaticBrCode, encodeStaticBrCode } from '../../../src/br-code/domain/br-code.js';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import { FilteringSpanProcessor } from '../../../src/observability/attribute-filter.js';
 import { Browser, type Reply, startApp } from '../authentication/http-support.js';
 import { type AuthHarness, authHarness, PASSWORD, type Person } from '../authentication/support.js';
@@ -104,6 +105,37 @@ describe('BR Code estático por HTTP (PactumJS, PostgreSQL real)', () => {
     context.disable();
   });
 
+
+  describe('configuração educacional', () => {
+    const choose = async (browser: Browser, workspaceId: string, configuration: unknown) => {
+      const flags = `/facilitator/workspaces/${workspaceId}/flags`;
+      const base = (await browser.api('GET', flags)).body['revision'];
+      expect((await browser.api('PATCH', flags, { baseRevision: base, configuration })).status).toBe(200);
+    };
+    const deskOf = async (workspaceId: string) => {
+      const facilitator = await h.facilitator();
+      await h.db.client.workspaceMembership.create({ data: { workspaceId, identityId: facilitator.id, role: 'FACILITATOR', status: 'ACTIVE' } });
+      return signedIn(facilitator);
+    };
+
+    it('código alterado e código não suportado continuam recusados com configuração de outra turma; voltar ao padrão vale na leitura seguinte', async () => {
+      const other = await kit.scenario();
+      expect(other.workspaceId).not.toBe(s.workspaceId);
+      await choose(await deskOf(other.workspaceId), other.workspaceId, { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+      const valid = payeeCode(null, 'LOJA FICTICIA');
+      const changed = valid.replace('LOJA FICTICIA', 'LOJA FICTICIO');
+      const check = async () => {
+        expect((await interpret({ payload: valid })).status).toBe(200);
+        problem(await interpret({ payload: changed }), 422, 'BRCODE_INVALID');
+        problem(await interpret({ payload: OFFICIAL_DYNAMIC }), 422, 'BRCODE_UNSUPPORTED');
+      };
+      await check();
+      const desk = await deskOf(s.workspaceId);
+      await choose(desk, s.workspaceId, { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+      await choose(desk, s.workspaceId, { mode: 'STUDENT', preset: { kind: 'NONE' } });
+      await check();
+    });
+  });
   describe('geração', () => {
     it('da própria chave ativa, com e sem valor: payload estático que interpreta para a mesma chave; nada gravado', async () => {
       const keyId = await ownKey('CPF', s.payer.cpf ?? '');

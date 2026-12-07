@@ -1,10 +1,11 @@
 // BR Code estático pelo próprio cliente: geração a partir de uma chave própria e ativa, e interpretação de um código
 // colado ou lido, que resolve o destinatário no workspace. Nada é gravado nem movimentado (D31).
+import type { DefectSwitch } from '../../education/application/defect-switch.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import type { PixKeyType } from '../../pix-key/domain/pix-key.js';
 import type { PreviewResult, RecipientData } from '../../pix-payment/application/pix-payment.service.js';
 import { formatAmount, parseAmount, presentRecipient, type Recipient } from '../../pix-payment/domain/pix-payment.js';
-import { decodeStaticBrCode, encodeStaticBrCode, MAX_AMOUNT_CENTS, MERCHANT_CITY, presentationName } from '../domain/br-code.js';
+import { crc16, decodeStaticBrCode, encodeStaticBrCode, MAX_AMOUNT_CENTS, MERCHANT_CITY, presentationName } from '../domain/br-code.js';
 
 export type OwnKeyResult =
   | { readonly kind: 'FOUND'; readonly keyType: PixKeyType; readonly key: string; readonly owner: RecipientData }
@@ -109,10 +110,20 @@ export function merchantNameOf(owner: RecipientData): string {
   return presentationName(presentRecipient({ name: null, cpf: null, email: owner.email }).name);
 }
 
+/** Variante educacional, ativa só pela configuração da turma (catálogo em src/education). */
+const INTERPRET_VARIANT = 'd-75453d24587b961c';
+
+/** Texto recebido com os quatro caracteres finais recalculados sobre o restante. */
+function restamped(raw: string): string {
+  const text = raw.trim();
+  return text.length < 4 ? text : text.slice(0, -4) + crc16(text.slice(0, -4));
+}
+
 export class BrCodeService {
   constructor(
     private readonly store: BrCodeStore,
     private readonly resolver: RecipientResolver,
+    private readonly defects: DefectSwitch,
   ) {}
 
   async generate(access: WorkspaceAccess, body: unknown): Promise<GeneratedView> {
@@ -140,7 +151,9 @@ export class BrCodeService {
   }
 
   async interpret(access: WorkspaceAccess, body: unknown): Promise<InterpretedView> {
-    const decoded = decodeStaticBrCode(parseInterpretRequest(body));
+    const payload = parseInterpretRequest(body);
+    const variant = await this.defects.isActive({ workspaceId: access.workspaceId }, 'BR_CODE_INTERPRET', INTERPRET_VARIANT);
+    const decoded = decodeStaticBrCode(variant ? restamped(payload) : payload);
     if (!(await this.store.workspaceActive(access.workspaceId))) {
       throw new BrCodeServiceError('WORKSPACE_ARCHIVED');
     }

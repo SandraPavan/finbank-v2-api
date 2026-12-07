@@ -78,7 +78,8 @@ export function problemCodeOf(request: HttpRequest): ProblemCode | undefined {
   return SENT_CODES.get(request);
 }
 
-export function sendProblem(request: HttpRequest, response: HttpResponse, problem: ProblemError): void {
+/** `responseStatus` substitui só o status da resposta; o corpo mantém o status do código. */
+export function sendProblem(request: HttpRequest, response: HttpResponse, problem: ProblemError, responseStatus?: number): void {
   if (response.headersSent) {
     return;
   }
@@ -92,7 +93,7 @@ export function sendProblem(request: HttpRequest, response: HttpResponse, proble
     response.setHeader('Retry-After', String(retryAfterSeconds));
   }
   response
-    .status(status)
+    .status(responseStatus ?? status)
     .type('application/problem+json')
     .send(
       JSON.stringify({

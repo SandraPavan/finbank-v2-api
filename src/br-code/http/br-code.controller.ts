@@ -1,6 +1,7 @@
-import { type ArgumentsHost, Body, Catch, Controller, type ExceptionFilter, HttpCode, Post, Req, UseFilters } from '@nestjs/common';
+import { type ArgumentsHost, Body, Catch, Controller, type ExceptionFilter, HttpCode, Inject, Post, Req, UseFilters } from '@nestjs/common';
 import { IdentityProblemFilter } from '../../access/http/access-problems.js';
-import { CurrentWorkspace } from '../../access/http/operation-context.js';
+import { CurrentWorkspace, operationContext } from '../../access/http/operation-context.js';
+import { DEFECT_SWITCH, type DefectSwitch } from '../../education/application/defect-switch.js';
 import { noteOutcome } from '../../http/access-log.js';
 import { CustomerAccess } from '../../http/access-policy.js';
 import type { HttpRequest, HttpResponse } from '../../http/http-types.js';
@@ -46,15 +47,34 @@ function codeOf(error: unknown): string | undefined {
     : undefined;
 }
 
+/** Variante educacional, ativa só pela configuração da turma (catálogo em src/education). */
+const RESPONSE_VARIANT = 'd-dcd4090f3d2d86d3';
+
 /** Erros do BR Code sem detalhe: nunca o payload, a chave, o nome ou o valor recebidos. */
 @Catch(BrCodeServiceError, InvalidBrCodeRequestError, BrCodeError, BrCodeKeyNotRepresentableError)
 export class BrCodeProblemFilter implements ExceptionFilter {
-  catch(error: BrCodeFailure, host: ArgumentsHost): void {
+  constructor(@Inject(DEFECT_SWITCH) private readonly defects: DefectSwitch) {}
+
+  async catch(error: BrCodeFailure, host: ArgumentsHost): Promise<void> {
     const http = host.switchToHttp();
     const request = http.getRequest<HttpRequest>();
     const problem = problemOf(error);
     noteOutcome(request, { result: 'REJECTED', code: problem.code });
-    sendProblem(request, http.getResponse<HttpResponse>(), problem);
+    const status = problem.code === 'BRCODE_UNSUPPORTED' && (await this.variant(request)) ? 200 : undefined;
+    sendProblem(request, http.getResponse<HttpResponse>(), problem, status);
+  }
+
+  /** Turma do acesso confirmado; sem acesso ou com falha na consulta, o padrão. */
+  private async variant(request: HttpRequest): Promise<boolean> {
+    const { workspace } = operationContext(request);
+    if (workspace === null) {
+      return false;
+    }
+    try {
+      return await this.defects.isActive({ workspaceId: workspace.workspaceId }, 'BR_CODE_INTERPRET', RESPONSE_VARIANT);
+    } catch {
+      return false;
+    }
   }
 }
 
