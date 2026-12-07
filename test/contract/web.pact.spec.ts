@@ -88,6 +88,10 @@ const customerHeld = { alias: HELD_ALIAS, email: 'integridade@contrato.test' };
 /** Lançamentos da conta do cliente: mais de duas páginas de 20. */
 const STATEMENT_ENTRIES = 45;
 // Processamento do PIX Automático da turma (DEV-061): uma turma por interação que muda estado.
+// Reiniciar turma (DEV-076): cada estado prepara uma turma nova com o alias do reinício, por HTTP.
+const RESET_ALIAS = 'turma-reinicio-contrato';
+const RESET_KEY = 'chave-contrato-reinicio-1';
+const RESET_REQUEST = { confirmAlias: RESET_ALIAS, customers: 2, initialCredit: '100.00' };
 const WS_SCHED_READ = '9a000000-0000-4000-8000-00000000000e';
 const WS_SCHED_PAUSE = '9a000000-0000-4000-8000-00000000000f';
 const WS_SCHED_RESUME = '9a000000-0000-4000-8000-000000000010';
@@ -405,6 +409,16 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
     return keyRef;
   }
 
+  /** Turma preparada por HTTP com o alias do reinício; a sucessora de um estado anterior perde o alias (nada é apagável). */
+  async function resettableWorkspace(): Promise<string> {
+    await h.db.client.workspace.updateMany({ where: { alias: RESET_ALIAS }, data: { alias: null } });
+    await enter(facilitator);
+    const prepared = await call('POST', '/facilitator/workspace-preparations', {
+      seedId: 'turma-basica', seedVersion: 1, alias: RESET_ALIAS, modality: 'ISOLATED', customers: 2, initialCredit: '100.00',
+    });
+    return String(prepared['workspaceId']);
+  }
+
   const state = (prepare: () => Promise<unknown>) => async (): Promise<unknown> => {
     await reset();
     return prepare();
@@ -537,6 +551,13 @@ describe('contrato finbank-v2-web → finbank-v2-api', () => {
       expect(response.status).toBe(201);
       const prepared = (await response.json()) as { preparationId: string };
       return { preparationId: prepared.preparationId };
+    }),
+    'sessão de facilitador com turma reiniciável': state(async () => ({ workspaceId: await resettableWorkspace() })),
+    'sessão de facilitador com turma já reiniciada': state(async () => {
+      const workspaceId = await resettableWorkspace();
+      // Reinício real com a chave do pacto: a interação repete o mesmo pedido.
+      const reset = await call('POST', `/facilitator/workspaces/${workspaceId}/reset`, RESET_REQUEST, RESET_KEY);
+      return { workspaceId, newWorkspaceId: String((reset['workspace'] as Record<string, unknown>)['workspaceId']) };
     }),
     'sessão de facilitador com turma na revisão inicial': state(async () => {
       await linkedWorkspace(WS_POLICY);
