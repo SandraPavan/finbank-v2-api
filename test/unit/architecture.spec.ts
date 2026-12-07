@@ -509,8 +509,8 @@ describe('arquitetura da conta do cliente', () => {
     expect(inner.length).toBeGreaterThan(0);
     for (const file of inner) {
       for (const spec of imports(file.text)) {
-        // Mesma camada (`./x.js` ou `./x.service.js`), domínio do módulo e o tipo de acesso confirmado.
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$/);
+        // Mesma camada (`./x.js` ou `./x.service.js`), domínio do módulo, o tipo de acesso confirmado e a porta de consulta educacional.
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$|^\.\.\/\.\.\/education\/application\/defect-switch\.js$/);
       }
     }
   });
@@ -564,8 +564,8 @@ describe('arquitetura do pagamento PIX', () => {
     expect(inner.length).toBeGreaterThan(1);
     for (const file of inner) {
       for (const spec of imports(file.text)) {
-        // Desde a DEV-049, a aplicação interpreta o BR Code pelo codec puro (só o domínio do BR Code).
-        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$|^\.\.\/\.\.\/br-code\/domain\/br-code\.js$|^node:crypto$/);
+        // Desde a DEV-049, a aplicação interpreta o BR Code pelo codec puro (só o domínio do BR Code); também a porta de consulta educacional.
+        expect(spec, file.path).toMatch(/^\.\.\/domain\/|^\.\/[a-z-]+(\.[a-z]+)?\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/calendar-period\.js$|^\.\.\/\.\.\/br-code\/domain\/br-code\.js$|^node:crypto$|^\.\.\/\.\.\/education\/application\/defect-switch\.js$/);
       }
     }
   });

@@ -1,5 +1,6 @@
 // PIX por chave pelo próprio cliente: prévia sem efeito, confirmação pelo PaymentExecution e consulta do resultado.
 import { decodeStaticBrCode } from '../../br-code/domain/br-code.js';
+import type { DefectSwitch } from '../../education/application/defect-switch.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import type { PixKeyType } from '../../pix-key/domain/pix-key.js';
 import {
@@ -101,6 +102,9 @@ export class PixPaymentError extends Error {
   }
 }
 
+/** Variante educacional, ativa só pela configuração da turma (catálogo em src/education). */
+const KEY_PAYMENT_VARIANT = 'd-74c8226022445c5f';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function view(payment: StoredPayment): PaymentView {
@@ -133,11 +137,25 @@ function confirmationOf(confirmation: ReturnType<typeof parsePaymentConfirmation
   return { keyType: decoded.keyType, key: decoded.key, amountCents, keyRef, modality };
 }
 
+/** Chave como veio no corpo já validado, sem os espaços das pontas. */
+function enteredKey<T extends PaymentRequest>(request: T, body: unknown): T {
+  const raw = (body as Readonly<Record<string, unknown>>)['key'];
+  return typeof raw === 'string' ? { ...request, key: raw.trim() } : request;
+}
+
 export class PixPaymentService {
-  constructor(private readonly store: PixPaymentStore) {}
+  constructor(
+    private readonly store: PixPaymentStore,
+    private readonly defects: DefectSwitch,
+  ) {}
+
+  private async variant(workspaceId: string, operation: 'PIX_PAYMENT_PREVIEW' | 'PIX_PAYMENT_CONFIRM'): Promise<boolean> {
+    return this.defects.isActive({ workspaceId }, operation, KEY_PAYMENT_VARIANT);
+  }
 
   async preview(access: WorkspaceAccess, body: unknown): Promise<PreviewView> {
-    const request = parsePreviewRequest(body);
+    const parsed = parsePreviewRequest(body);
+    const request = (await this.variant(access.workspaceId, 'PIX_PAYMENT_PREVIEW')) ? enteredKey(parsed, body) : parsed;
     const result = await this.store.preview(access.workspaceId, access.identityId, request);
     switch (result.kind) {
       case 'RESOLVED':
@@ -155,7 +173,9 @@ export class PixPaymentService {
 
   async confirm(access: WorkspaceAccess, rawKey: unknown, body: unknown, correlationId: string): Promise<{ payment: PaymentView; replayed: boolean }> {
     const idempotencyKey = parsePaymentIdempotencyKey(rawKey);
-    const request = confirmationOf(parsePaymentConfirmation(body));
+    const confirmation = parsePaymentConfirmation(body);
+    const request =
+      confirmation.form === 'KEY' && (await this.variant(access.workspaceId, 'PIX_PAYMENT_CONFIRM')) ? enteredKey(confirmation.request, body) : confirmationOf(confirmation);
     const result = await this.store.confirm(
       access,
       { request, idempotencyKey, fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(access.identityId, idempotencyKey) },

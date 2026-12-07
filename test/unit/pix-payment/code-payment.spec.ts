@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BrCodeError, encodeStaticBrCode } from '../../../src/br-code/domain/br-code.js';
+import type { DefectSwitch } from '../../../src/education/application/defect-switch.js';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 import { PixPaymentService, type PixPaymentStore, type StoredPayment } from '../../../src/pix-payment/application/pix-payment.service.js';
 import { InvalidPixPaymentRequestError, parsePaymentConfirmation, paymentFingerprint, paymentOperationKey } from '../../../src/pix-payment/domain/pix-payment.js';
@@ -9,6 +10,8 @@ const PAYER = '22222222-2222-4222-8222-222222222222';
 const KEY_REF = '44444444-4444-4444-8444-444444444444';
 const PAYMENT = '55555555-5555-4555-8555-555555555555';
 const CPF = '52998224725';
+/** Configuração educacional padrão: nenhuma variação ativa. */
+const defectsOff = () => ({ isActive: vi.fn<DefectSwitch['isActive']>().mockResolvedValue(false) });
 const access: WorkspaceAccess = { identityId: PAYER, workspaceId: WS, role: 'CUSTOMER' };
 const CODE = encodeStaticBrCode({ key: CPF, amountCents: 15_000n, merchantName: 'NOME DO CODIGO' });
 
@@ -66,7 +69,7 @@ describe('confirmação por BR Code no serviço', () => {
 
   it('interpreta o payload de novo e entrega à transação a chave do código, o valor do pagador e a modalidade', async () => {
     const s = store();
-    const result = await new PixPaymentService(s).confirm(access, 'chave-0001', { modality: 'PIX_QR_STATIC', payload: CODE, amount: '149.99', keyRef: KEY_REF }, 'corr');
+    const result = await new PixPaymentService(s, defectsOff()).confirm(access, 'chave-0001', { modality: 'PIX_QR_STATIC', payload: CODE, amount: '149.99', keyRef: KEY_REF }, 'corr');
     const request = { keyType: 'CPF' as const, key: CPF, amountCents: 14_999n, keyRef: KEY_REF, modality: 'PIX_QR_STATIC' as const };
     expect(s.confirm).toHaveBeenCalledWith(access, { request, idempotencyKey: 'chave-0001', fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(PAYER, 'chave-0001') }, 'corr');
     expect(result.payment).toMatchObject({ modality: 'PIX_QR_STATIC', amount: '149.99' });
@@ -74,7 +77,7 @@ describe('confirmação por BR Code no serviço', () => {
 
   it('o payload não entra na chave do núcleo nem na impressão digital: o mesmo código com outra chave de pedido é outra intenção', async () => {
     const s = store();
-    const service = new PixPaymentService(s);
+    const service = new PixPaymentService(s, defectsOff());
     const body = { modality: 'PIX_COPY_PASTE', payload: CODE, amount: '1.00', keyRef: KEY_REF };
     await service.confirm(access, 'chave-0001', body, 'c');
     await service.confirm(access, 'chave-0002', body, 'c');
@@ -86,9 +89,15 @@ describe('confirmação por BR Code no serviço', () => {
     expect(s.confirm.mock.calls[2]?.[1].fingerprint).toBe(first?.fingerprint);
   });
 
+  it('confirmação por código não consulta a configuração educacional', async () => {
+    const defects = defectsOff();
+    await new PixPaymentService(store(), defects).confirm(access, 'chave-0001', { modality: 'PIX_QR_STATIC', payload: CODE, amount: '149.99', keyRef: KEY_REF }, 'corr');
+    expect(defects.isActive).not.toHaveBeenCalled();
+  });
+
   it('código inválido ou não suportado: erro tipado antes do banco; chave sem tipo no FinBank: 404', async () => {
     const s = store();
-    const service = new PixPaymentService(s);
+    const service = new PixPaymentService(s, defectsOff());
     await expect(service.confirm(access, 'chave-0001', { modality: 'PIX_COPY_PASTE', payload: 'lixo', amount: '1.00', keyRef: KEY_REF }, 'c')).rejects.toEqual(new BrCodeError('INVALID'));
     const cnpj = encodeStaticBrCode({ key: '00038166000105', amountCents: null, merchantName: 'X' });
     await expect(service.confirm(access, 'chave-0001', { modality: 'PIX_COPY_PASTE', payload: cnpj, amount: '1.00', keyRef: KEY_REF }, 'c')).rejects.toMatchObject({ code: 'KEY_NOT_FOUND' });

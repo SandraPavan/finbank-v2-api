@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import type { DefectSwitch } from '../../../src/education/application/defect-switch.js';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 import { normalizeKeyInput } from '../../../src/pix-key/domain/pix-key.js';
 import {
@@ -29,6 +31,8 @@ const WS = '11111111-1111-4111-8111-111111111111';
 const PAYER = '22222222-2222-4222-8222-222222222222';
 const KEY_REF = '44444444-4444-4444-8444-444444444444';
 const PAYMENT = '55555555-5555-4555-8555-555555555555';
+/** Configuração educacional padrão: nenhuma variação ativa. */
+const defectsOff = () => ({ isActive: vi.fn<DefectSwitch['isActive']>().mockResolvedValue(false) });
 const access: WorkspaceAccess = { identityId: PAYER, workspaceId: WS, role: 'CUSTOMER' };
 
 describe('chave digitada por quem paga', () => {
@@ -132,16 +136,16 @@ describe('serviço', () => {
   });
 
   it('prévia devolve só o necessário; recusas viram erros distinguíveis', async () => {
-    const ok = new PixPaymentService(store({ kind: 'RESOLVED', keyRef: KEY_REF, recipient: { name: 'Ana', cpf: '52998224725', email: 'ana@example.test' } }));
+    const ok = new PixPaymentService(store({ kind: 'RESOLVED', keyRef: KEY_REF, recipient: { name: 'Ana', cpf: '52998224725', email: 'ana@example.test' } }), defectsOff());
     expect(await ok.preview(access, { keyType: 'CPF', key: '52998224725', amount: '10.00' })).toEqual({ keyType: 'CPF', keyRef: KEY_REF, amount: '10.00', currency: 'BRL', recipient: { name: 'Ana', document: '***.982.247-**' } });
     for (const [kind, code] of [['NO_ACCOUNT', 'NOT_FOUND'], ['PAYER_BLOCKED', 'ACCOUNT_BLOCKED'], ['NOT_FOUND', 'KEY_NOT_FOUND'], ['SELF', 'SELF_TRANSFER']] as const) {
-      await expect(new PixPaymentService(store({ kind })).preview(access, { keyType: 'CPF', key: '52998224725', amount: '10.00' })).rejects.toMatchObject({ code });
+      await expect(new PixPaymentService(store({ kind }), defectsOff()).preview(access, { keyType: 'CPF', key: '52998224725', amount: '10.00' })).rejects.toMatchObject({ code });
     }
   });
 
   it('confirmação valida antes do banco e passa chave do núcleo e impressão digital; recusa persistida volta como recurso', async () => {
     const s = store({ kind: 'NOT_FOUND' });
-    const service = new PixPaymentService(s);
+    const service = new PixPaymentService(s, defectsOff());
     await expect(service.confirm(access, undefined, {}, 'corr-0001')).rejects.toBeInstanceOf(InvalidPixPaymentRequestError);
     expect(s.confirm).not.toHaveBeenCalled();
     const body = { keyType: 'CPF', key: '52998224725', amount: '10.00', keyRef: KEY_REF };
@@ -150,13 +154,39 @@ describe('serviço', () => {
     expect(s.confirm).toHaveBeenCalledWith(access, { request, idempotencyKey: 'chave-0001', fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(PAYER, 'chave-0001') }, 'corr-0001');
     expect(result).toEqual({ replayed: false, payment: { paymentId: PAYMENT, status: 'REJECTED', rejectionReason: 'INSUFFICIENT_FUNDS', modality: 'PIX_KEY', keyType: 'CPF', amount: '10.00', currency: 'BRL', recipient: { name: 'Ana', document: '***.982.247-**' }, createdAt: '2026-11-30T12:00:00.000Z' } });
     for (const [kind, code] of [['DENIED', 'ACCESS_LOST'], ['ARCHIVED', 'WORKSPACE_ARCHIVED'], ['NO_ACCOUNT', 'NOT_FOUND'], ['CONFLICT', 'IDEMPOTENCY_CONFLICT']] as const) {
-      await expect(new PixPaymentService(store({ kind: 'NOT_FOUND' }, { kind })).confirm(access, 'chave-0001', body, 'c')).rejects.toMatchObject({ code });
+      await expect(new PixPaymentService(store({ kind: 'NOT_FOUND' }, { kind }), defectsOff()).confirm(access, 'chave-0001', body, 'c')).rejects.toMatchObject({ code });
     }
+  });
+
+  it('prévia e confirmação por chave consultam a configuração educacional da turma do acesso, na operação declarada', async () => {
+    const defects = defectsOff();
+    const service = new PixPaymentService(store({ kind: 'RESOLVED', keyRef: KEY_REF, recipient: { name: 'Ana', cpf: '52998224725', email: 'ana@example.test' } }), defects);
+    await service.preview(access, { keyType: 'CPF', key: '52998224725', amount: '10.00' });
+    await service.confirm(access, 'chave-0001', { keyType: 'CPF', key: '52998224725', amount: '10.00', keyRef: KEY_REF }, 'c');
+    const calls = defects.isActive.mock.calls as [{ workspaceId: string }, string, string][];
+    expect(calls.map(([scope, operation]) => [scope, operation])).toEqual([
+      [{ workspaceId: WS }, 'PIX_PAYMENT_PREVIEW'],
+      [{ workspaceId: WS }, 'PIX_PAYMENT_CONFIRM'],
+    ]);
+    for (const [, , id] of calls) {
+      expect(DEFECT_CATALOG.defects.map((d) => d.id)).toContain(id);
+    }
+  });
+
+  it('com a configuração padrão, formas equivalentes da chave chegam à resolução na forma canônica', async () => {
+    const s = store({ kind: 'RESOLVED', keyRef: KEY_REF, recipient: { name: 'Ana', cpf: '52998224725', email: 'ana@example.test' } });
+    const service = new PixPaymentService(s, defectsOff());
+    await service.preview(access, { keyType: 'CPF', key: '529.982.247-25', amount: '10.00' });
+    await service.preview(access, { keyType: 'EMAIL', key: ' Ana@Example.TEST ', amount: '10.00' });
+    await service.preview(access, { keyType: 'PHONE', key: '(11) 98765-4321', amount: '10.00' });
+    expect(s.preview.mock.calls.map(([, , request]) => request.key)).toEqual(['52998224725', 'ana@example.test', '+5511987654321']);
+    await service.confirm(access, 'chave-0001', { keyType: 'EMAIL', key: 'ANA@example.test', amount: '10.00', keyRef: KEY_REF }, 'c');
+    expect(s.confirm.mock.calls[0]?.[1].request.key).toBe('ana@example.test');
   });
 
   it('consulta: malformado é 404 sem ir ao banco; usa só o pagador do acesso', async () => {
     const s = store({ kind: 'NOT_FOUND' });
-    const service = new PixPaymentService(s);
+    const service = new PixPaymentService(s, defectsOff());
     await expect(service.find(access, 'x')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(s.find).not.toHaveBeenCalled();
     await service.find(access, PAYMENT);
@@ -204,11 +234,11 @@ describe('histórico: parâmetros e cursor', () => {
     const at = (iso: string, id: string): StoredPayment => ({ id, status: 'COMPLETED', rejectionReason: null, keyType: 'CPF', modality: 'PIX_KEY', amountCents: 100n, createdAt: new Date(iso), recipient: null });
     const rows = [at('2026-11-30T12:00:00.000Z', PAYMENT), at('2026-11-30T11:00:00.000Z', KEY_REF), at('2026-11-30T10:00:00.000Z', PAYER)];
     const fake = { preview: vi.fn<PixPaymentStore['preview']>(), confirm: vi.fn<PixPaymentStore['confirm']>(), find: vi.fn<PixPaymentStore['find']>(), history: vi.fn<PixPaymentStore['history']>().mockResolvedValue(rows) };
-    const page = await new PixPaymentService(fake).history(access, { limit: '2', status: 'COMPLETED', from: '2026-11-30' });
+    const page = await new PixPaymentService(fake, defectsOff()).history(access, { limit: '2', status: 'COMPLETED', from: '2026-11-30' });
     expect(fake.history).toHaveBeenCalledWith(WS, PAYER, 3, null, 'COMPLETED', { from: '2026-11-30', to: null });
     expect(page.items.map((i) => i.paymentId)).toEqual([PAYMENT, KEY_REF]);
     expect(page.nextCursor).toBe(encodeHistoryCursor({ createdAt: new Date('2026-11-30T11:00:00.000Z'), paymentId: KEY_REF }));
     fake.history.mockResolvedValue(rows.slice(0, 1));
-    expect((await new PixPaymentService(fake).history(access, {})).nextCursor).toBeNull();
+    expect((await new PixPaymentService(fake, defectsOff()).history(access, {})).nextCursor).toBeNull();
   });
 });

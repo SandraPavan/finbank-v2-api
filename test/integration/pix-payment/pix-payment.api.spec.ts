@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import { Browser, call, type Reply, startApp } from '../authentication/http-support.js';
 import { type AuthHarness, authHarness, PASSWORD, type Person } from '../authentication/support.js';
 import { paymentKit, type Scenario } from './support.js';
@@ -50,6 +51,45 @@ describe('PIX por chave por HTTP (PactumJS, PostgreSQL real)', () => {
   afterAll(async () => {
     await server?.app.close();
     await h?.close();
+  });
+
+  describe('configuração educacional', () => {
+    const choose = async (browser: Browser, workspaceId: string, configuration: unknown) => {
+      const flags = `/facilitator/workspaces/${workspaceId}/flags`;
+      const base = (await browser.api('GET', flags)).body['revision'];
+      expect((await browser.api('PATCH', flags, { baseRevision: base, configuration })).status).toBe(200);
+    };
+
+    it('formas equivalentes da chave resolvem e pagam com configuração de outra turma; voltar ao padrão vale na operação seguinte', async () => {
+      const other = await kit.scenario();
+      expect(other.workspaceId).not.toBe(s.workspaceId);
+      await choose(await facilitatorOf(other.workspaceId), other.workspaceId, { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+      const email = `ana.${randomUUID().slice(0, 8)}@example.test`;
+      const emailRef = await kit.keyOf(s.payee, 'EMAIL', email);
+      const forms: [string, string, string][] = [
+        ['CPF', formatted(s.key.value), s.key.id],
+        ['CPF', s.key.value, s.key.id],
+        ['EMAIL', `  ${email.toUpperCase()} `, emailRef],
+        ['EMAIL', email, emailRef],
+      ];
+      const payAll = async () => {
+        for (const [keyType, key, keyRef] of forms) {
+          const seen = await preview({ keyType, key, amount: '1.00' });
+          expect({ status: seen.status, keyRef: seen.body['keyRef'] }).toEqual({ status: 200, keyRef });
+          const paid = await confirm({ keyType, key, amount: '1.00', keyRef });
+          expect({ status: paid.status, result: paid.body['status'] }).toEqual({ status: 201, result: 'COMPLETED' });
+        }
+      };
+      await payAll();
+      expect(await kit.balance(s.payer.accountId)).toBe(9_600n);
+
+      const desk = await facilitatorOf(s.workspaceId);
+      await choose(desk, s.workspaceId, { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+      await choose(desk, s.workspaceId, { mode: 'STUDENT', preset: { kind: 'NONE' } });
+      await payAll();
+      expect(await kit.balance(s.payer.accountId)).toBe(9_200n);
+      expect(await kit.balance(s.payee.accountId)).toBe(800n);
+    });
   });
 
   describe('prévia', () => {

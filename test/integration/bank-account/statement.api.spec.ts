@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import { PrismaPaymentExecutionStore } from '../../../src/payment-execution/adapters/prisma-payment-execution.store.js';
 import { PaymentExecutionService } from '../../../src/payment-execution/application/payment-execution.service.js';
 import { PrismaReconciliationReader } from '../../../src/reconciliation/adapters/prisma-reconciliation.reader.js';
@@ -195,6 +196,44 @@ describe('saldo e extrato (PactumJS, PostgreSQL real)', () => {
       const bobs = items(await desk.api('GET', `/facilitator/workspaces/${ws()}/customers/${bob.id}/account/statement`));
       expect(bobs.map((i) => i.amount)).toEqual(['99.00']);
       expect(JSON.stringify(list)).not.toContain(bobAccount);
+    });
+  });
+
+  describe('configuração educacional', () => {
+    const choose = async (browser: Browser, workspaceId: string, configuration: unknown) => {
+      const flags = `/facilitator/workspaces/${workspaceId}/flags`;
+      const base = (await browser.api('GET', flags)).body['revision'];
+      expect((await browser.api('PATCH', flags, { baseRevision: base, configuration })).status).toBe(200);
+    };
+
+    it('todas as modalidades no extrato, inteiro e paginado, com configuração de outra turma; voltar ao padrão vale na consulta seguinte', async () => {
+      const bruno = await h.customer();
+      expect(bruno.workspaceId).not.toBe(ws());
+      const otherDesk = await facilitatorOf(bruno);
+      await choose(otherDesk, bruno.workspaceId ?? '', { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+
+      await credit('100.00');
+      const payee = (await pe.openAccount(ws(), 'STANDARD')).id;
+      for (const [modality, amountCents] of [['PIX_KEY', 1_000n], ['PIX_COPY_PASTE', 2_000n], ['PIX_QR_STATIC', 3_000n]] as const) {
+        await pe.execute({ workspaceId: ws(), operationKey: `pix-${randomUUID()}`, debitAccountId: account, creditAccountId: payee, amountCents, modality });
+      }
+      const expected = [['PIX_QR_STATIC', '30.00'], ['PIX_COPY_PASTE', '20.00'], ['PIX_KEY', '10.00'], [null, '100.00']];
+      const check = async () => {
+        const own = await me.api('GET', '/accounts/me/statement');
+        expect(items(own).map((i) => [i.modality, i.amount])).toEqual(expected);
+        expect((await desk.api('GET', `${facilitatorPath()}/statement`)).body).toEqual(own.body);
+        const { all, pages } = await walk(me, '/accounts/me/statement', 1);
+        expect(pages).toBe(4);
+        expect(all.map((i) => i.entryId)).toEqual(items(own).map((i) => i.entryId));
+        const signed = all.reduce((sum, i) => sum + (i.direction === 'CREDIT' ? cents(i.amount) : -cents(i.amount)), 0n);
+        expect(signed).toBe(await balance());
+        expect((await me.api('GET', '/accounts/me')).body['balance']).toBe('40.00');
+      };
+      await check();
+
+      await choose(desk, ws(), { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+      await choose(desk, ws(), { mode: 'STUDENT', preset: { kind: 'NONE' } });
+      await check();
     });
   });
 

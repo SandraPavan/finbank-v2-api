@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { EducationalCreditLimits } from '../config/app-config.js';
+import { DEFECT_SWITCH, type DefectSwitch } from '../education/application/defect-switch.js';
 import { PrismaService } from '../persistence/prisma.service.js';
 import { PrismaAccountStatementReader } from './adapters/prisma-account-statement.reader.js';
 import { PrismaBankAccountStore } from './adapters/prisma-bank-account.store.js';
@@ -30,8 +31,8 @@ export class BankAccountModule {
         },
         {
           provide: AccountStatementService,
-          useFactory: (prisma: PrismaService) => new AccountStatementService(new PrismaAccountStatementReader(prisma.client)),
-          inject: [PrismaService],
+          useFactory: (prisma: PrismaService, defects: DefectSwitch) => new AccountStatementService(new PrismaAccountStatementReader(prisma.client), defects),
+          inject: [PrismaService, DEFECT_SWITCH],
         },
       ],
     };

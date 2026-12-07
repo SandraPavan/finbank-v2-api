@@ -13,6 +13,8 @@ import {
   toStatementItem,
 } from '../../../src/bank-account/domain/statement.js';
 import { OPENAPI_DOCUMENT } from '../../../src/http/openapi.js';
+import type { DefectSwitch } from '../../../src/education/application/defect-switch.js';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -115,7 +117,8 @@ describe('AccountStatementService', () => {
       account: vi.fn<AccountStatementReader['account']>().mockResolvedValue({ accountId: ACCOUNT, status: 'ACTIVE', integrityHold: false, balance: 15_000n }),
       entries: vi.fn<AccountStatementReader['entries']>().mockResolvedValue(lines),
     };
-    return { reader, service: new AccountStatementService(reader) };
+    const defects = { isActive: vi.fn<DefectSwitch['isActive']>().mockResolvedValue(false) };
+    return { reader, defects, service: new AccountStatementService(reader, defects) };
   };
 
   it('conta própria: pela identidade confirmada, saldo em texto e BRL', async () => {
@@ -157,6 +160,20 @@ describe('AccountStatementService', () => {
     expect(reader.entries).toHaveBeenCalledWith(WS, ACCOUNT, 3, null, { from: '2026-11-01', to: null });
     expect(page.items.map((i) => i.entryId)).toEqual([lines[0]?.entryId, lines[1]?.entryId]);
     expect(page.nextCursor).toBe(`s1.999.${lines[1]?.entryId}`);
+  });
+
+  it('extrato próprio consulta a configuração educacional da turma do acesso, na operação declarada; o do facilitador não', async () => {
+    const { defects, service } = setup([line()]);
+    const page = await service.ownStatement(own, {});
+    expect(page.items).toHaveLength(1);
+    expect(defects.isActive).toHaveBeenCalledTimes(1);
+    const [scope, operation, id] = defects.isActive.mock.calls[0] as [{ workspaceId: string }, string, string];
+    expect(scope).toEqual({ workspaceId: WS });
+    expect(operation).toBe('ACCOUNT_STATEMENT_READ');
+    expect(DEFECT_CATALOG.defects.map((d) => d.id)).toContain(id);
+    defects.isActive.mockClear();
+    await service.customerStatement(desk, CUSTOMER, {});
+    expect(defects.isActive).not.toHaveBeenCalled();
   });
 
   it('última página: sem cursor; a posição recebida é repassada', async () => {
