@@ -152,8 +152,9 @@ describe('bloqueio por divergência (PostgreSQL real)', () => {
         credit(c, c.payee.accountId),
         pe.reverse({ workspaceId: c.workspaceId, operationKey: key('estorno'), originalOperationId: earlier.operationId }),
       ];
-      for (const attempt of attempts) {
-        expect((await refused(attempt)).code).toBe('INTEGRITY_HOLD');
+      // As três correm juntas; cada recusa é tratada desde o início, em qualquer ordem de término.
+      for (const error of await Promise.all(attempts.map(refused))) {
+        expect(error.code).toBe('INTEGRITY_HOLD');
       }
       expect(await kit.financial(c.workspaceId)).toEqual(before);
     });
