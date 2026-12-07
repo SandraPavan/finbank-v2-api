@@ -48,7 +48,7 @@ class ProbeController {
 
 const LIST = '/facilitator/workspaces';
 /** Workspace de teste: ISOLATED, ativo, sem código de inscrição. */
-const ISOLATED_SUMMARY = { modality: 'ISOLATED', status: 'ACTIVE', enrollment: { active: false, revision: 0, required: false } };
+const ISOLATED_SUMMARY = { archivedAlias: null, previousWorkspaceId: null, modality: 'ISOLATED', status: 'ACTIVE', enrollment: { active: false, revision: 0, required: false } };
 const one = (id: string | null): string => `${LIST}/${id}`;
 
 describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
@@ -117,7 +117,7 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
           return [{ path: `${base}/${path}`, policy }];
         }),
       );
-      expect(routes).toHaveLength(73);
+      expect(routes).toHaveLength(74);
       for (const { path, policy } of routes) {
         expect(policy, path).toBeDefined();
         expect(policy?.kind === 'PROFILE' && policy.workspace, path).toBe(path.includes(':workspaceId'));
@@ -343,6 +343,8 @@ describe('autorização por operação (PactumJS, PostgreSQL real)', () => {
       'get /api/v1/facilitator/workspaces/{workspaceId}/reconciliations': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/reconciliations/{runId}': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
       'get /api/v1/facilitator/workspaces/{workspaceId}/integrity-holds': { a: [403, 403], b: [403, 403], fa: [200, 404], fab: [200, 200] },
+      // Sem corpo nem chave: vinculado chega à validação (400) sem reiniciar, o que arquivaria a turma no meio da matriz (DEV-075).
+      'post /api/v1/facilitator/workspaces/{workspaceId}/reset': { a: [403, 403], b: [403, 403], fa: [400, 404], fab: [400, 400] },
     };
     /** Conta do cliente preparada pelo dono, para as rotas de conta (clientes de teste nascem sem conta). */
     async function ensureAccount(target: Person): Promise<void> {

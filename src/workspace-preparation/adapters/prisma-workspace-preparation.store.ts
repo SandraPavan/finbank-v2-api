@@ -11,6 +11,7 @@ import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
 import type {
+  PopulationInput,
   PreparationInput,
   PreparationRecord,
   PreparationResult,
@@ -73,6 +74,65 @@ async function createCustomer(tx: Tx, workspaceId: string, email: string, unusab
 
 const CREDIT_JUSTIFICATION = (seedId: string, version: number): string => `Crédito inicial da preparação ${seedId} v${version}`;
 
+/** Resultado da massa: registro de preparação, clientes e expirações das credenciais na ordem dos itens. */
+export interface Population {
+  readonly preparationId: string;
+  readonly createdAt: Date;
+  readonly items: readonly PreparedCustomer[];
+  readonly expirations: readonly Date[];
+}
+
+/**
+ * Massa de uma turma recém-criada, na transação de quem chama (preparação e reinício, DEV-075): registro da preparação,
+ * clientes ativos com credencial temporária, contas de saldo zero e o crédito inicial pelo PaymentExecution.
+ */
+export async function populateWorkspace(tx: Tx, workspaceId: string, input: PopulationInput): Promise<Population> {
+  const actor: AuditActor = { type: 'IDENTITY', identityId: input.facilitatorId, profile: 'FACILITATOR' };
+  const audit = (operation: Parameters<typeof insertAudit>[1]['operation'], resource: Parameters<typeof insertAudit>[1]['resource'], resourceId: string) =>
+    insertAudit(tx, { actor, workspaceId, operation, resource, resourceId, changed: true, correlationId: input.correlationId });
+  const [preparation] = await tx.$queryRaw<{ id: string; createdAt: Date }[]>`
+    INSERT INTO "workspace_preparation" ("workspace_id", "seed_id", "seed_version", "customers", "initial_credit_cents", "created_by", "correlation_id")
+    VALUES (${workspaceId}::uuid, ${input.seed.seedId}, ${input.seed.version}::int, ${input.customers.length}::int,
+            ${input.initialCreditCents}, ${input.facilitatorId}::uuid, ${input.correlationId})
+    RETURNING "id"::text AS "id", "created_at" AS "createdAt"`;
+  const preparationId = required(preparation?.id);
+  if (input.initialCreditCents > 0n) {
+    await ensureContraAccount(tx, workspaceId);
+  }
+
+  const items: PreparedCustomer[] = [];
+  const expirations: Date[] = [];
+  for (const customer of input.customers) {
+    const { identityId, accountId } = await createCustomer(tx, workspaceId, customer.email, input.unusablePasswordHash);
+    await audit('CUSTOMER_CREATE', 'IDENTITY', identityId);
+    // A emissão invalida a senha permanente recém-criada: só a credencial temporária entra, uma vez.
+    expirations.push(required(await issueTemporaryCredential(tx, identityId, customer.credentialHash, input.credentialHours)));
+    let operationId: string | null = null;
+    if (input.initialCreditCents > 0n) {
+      const operationKey = preparationCreditKey(preparationId, customer.reference);
+      const result = await creditWithin(tx, {
+        workspaceId,
+        operationKey,
+        accountId,
+        amountCents: input.initialCreditCents,
+        ceilingCents: input.maxPerAccountCents,
+      });
+      operationId = result.operationId;
+      const [record] = await tx.$queryRaw<{ id: string }[]>`
+        INSERT INTO "educational_credit" ("workspace_id", "operation_id", "account_id", "amount_cents", "justification", "created_by", "operation_key")
+        VALUES (${workspaceId}::uuid, ${operationId}::uuid, ${accountId}::uuid, ${input.initialCreditCents},
+                ${CREDIT_JUSTIFICATION(input.seed.seedId, input.seed.version)}, ${input.facilitatorId}::uuid, ${operationKey})
+        RETURNING "id"::text AS "id"`;
+      await audit('EDUCATIONAL_CREDIT', 'EDUCATIONAL_CREDIT', required(record?.id));
+    }
+    await tx.$executeRaw`
+      INSERT INTO "workspace_preparation_item" ("preparation_id", "workspace_id", "reference", "identity_id", "account_id", "operation_id")
+      VALUES (${preparationId}::uuid, ${workspaceId}::uuid, ${customer.reference}, ${identityId}::uuid, ${accountId}::uuid, ${operationId}::uuid)`;
+    items.push({ reference: customer.reference, customerId: identityId, email: customer.email, accountId });
+  }
+  return { preparationId, createdAt: required(preparation?.createdAt), items, expirations };
+}
+
 export class PrismaWorkspacePreparationStore implements WorkspacePreparationStore {
   constructor(private readonly client: PrismaClient) {}
 
@@ -100,51 +160,12 @@ export class PrismaWorkspacePreparationStore implements WorkspacePreparationStor
         await audit('WORKSPACE_CREATE', 'WORKSPACE', workspaceId);
         await audit('MEMBERSHIP_GRANT', 'MEMBERSHIP', input.facilitatorId);
 
-        const [preparation] = await tx.$queryRaw<{ id: string; createdAt: Date }[]>`
-          INSERT INTO "workspace_preparation" ("workspace_id", "seed_id", "seed_version", "customers", "initial_credit_cents", "created_by", "correlation_id")
-          VALUES (${workspaceId}::uuid, ${input.seed.seedId}, ${input.seed.version}::int, ${input.customers.length}::int,
-                  ${input.initialCreditCents}, ${input.facilitatorId}::uuid, ${input.correlationId})
-          RETURNING "id"::text AS "id", "created_at" AS "createdAt"`;
-        const preparationId = required(preparation?.id);
-        if (input.initialCreditCents > 0n) {
-          await ensureContraAccount(tx, workspaceId);
-        }
-
-        const items: PreparedCustomer[] = [];
-        const expirations: Date[] = [];
-        for (const customer of input.customers) {
-          const { identityId, accountId } = await createCustomer(tx, workspaceId, customer.email, input.unusablePasswordHash);
-          await audit('CUSTOMER_CREATE', 'IDENTITY', identityId);
-          // A emissão invalida a senha permanente recém-criada: só a credencial temporária entra, uma vez.
-          expirations.push(required(await issueTemporaryCredential(tx, identityId, customer.credentialHash, input.credentialHours)));
-          let operationId: string | null = null;
-          if (input.initialCreditCents > 0n) {
-            const operationKey = preparationCreditKey(preparationId, customer.reference);
-            const result = await creditWithin(tx, {
-              workspaceId,
-              operationKey,
-              accountId,
-              amountCents: input.initialCreditCents,
-              ceilingCents: input.maxPerAccountCents,
-            });
-            operationId = result.operationId;
-            const [record] = await tx.$queryRaw<{ id: string }[]>`
-              INSERT INTO "educational_credit" ("workspace_id", "operation_id", "account_id", "amount_cents", "justification", "created_by", "operation_key")
-              VALUES (${workspaceId}::uuid, ${operationId}::uuid, ${accountId}::uuid, ${input.initialCreditCents},
-                      ${CREDIT_JUSTIFICATION(input.seed.seedId, input.seed.version)}, ${input.facilitatorId}::uuid, ${operationKey})
-              RETURNING "id"::text AS "id"`;
-            await audit('EDUCATIONAL_CREDIT', 'EDUCATIONAL_CREDIT', required(record?.id));
-          }
-          await tx.$executeRaw`
-            INSERT INTO "workspace_preparation_item" ("preparation_id", "workspace_id", "reference", "identity_id", "account_id", "operation_id")
-            VALUES (${preparationId}::uuid, ${workspaceId}::uuid, ${customer.reference}, ${identityId}::uuid, ${accountId}::uuid, ${operationId}::uuid)`;
-          items.push({ reference: customer.reference, customerId: identityId, email: customer.email, accountId });
-        }
+        const population = await populateWorkspace(tx, workspaceId, input);
         return {
           kind: 'PREPARED',
-          credentialExpiresAt: expirations,
+          credentialExpiresAt: population.expirations,
           record: {
-            preparationId,
+            preparationId: population.preparationId,
             workspaceId,
             alias: input.alias,
             modality: input.modality,
@@ -152,8 +173,8 @@ export class PrismaWorkspacePreparationStore implements WorkspacePreparationStor
             seedVersion: input.seed.version,
             customers: input.customers.length,
             initialCreditCents: input.initialCreditCents,
-            createdAt: required(preparation?.createdAt),
-            items,
+            createdAt: population.createdAt,
+            items: population.items,
           },
         };
       }, TRANSACTION);

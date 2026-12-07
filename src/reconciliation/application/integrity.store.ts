@@ -40,7 +40,9 @@ export interface RecordCheckInput {
 
 export type RecordCheckResult =
   | { readonly kind: 'RECORDED'; readonly run: StoredRun; readonly createdHolds: readonly StoredHold[] }
-  | { readonly kind: 'DENIED' };
+  | { readonly kind: 'DENIED' }
+  /** Turma arquivada (DEV-075): só consulta, nenhuma evidência nova. */
+  | { readonly kind: 'ARCHIVED' };
 
 export interface ReleaseInput {
   readonly workspaceId: string;

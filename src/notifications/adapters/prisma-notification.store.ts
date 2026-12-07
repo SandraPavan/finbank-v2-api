@@ -66,7 +66,8 @@ export class PrismaNotificationStore implements NotificationStore {
       this.guard(async () => {
         await this.client.$executeRaw`
           UPDATE "notification" SET "read_at" = clock_timestamp()
-           WHERE "id" = ${notificationId}::uuid AND "workspace_id" = ${workspaceId}::uuid AND "identity_id" = ${identityId}::uuid AND "read_at" IS NULL`;
+           WHERE "id" = ${notificationId}::uuid AND "workspace_id" = ${workspaceId}::uuid AND "identity_id" = ${identityId}::uuid AND "read_at" IS NULL
+             AND EXISTS (SELECT 1 FROM "workspace" w WHERE w."id" = ${workspaceId}::uuid AND w."status" = 'ACTIVE')`;
         const [row] = await this.client.$queryRaw<NotificationRow[]>`
           SELECT ${COLUMNS} FROM "notification"
            WHERE "id" = ${notificationId}::uuid AND "workspace_id" = ${workspaceId}::uuid AND "identity_id" = ${identityId}::uuid`;
@@ -81,7 +82,8 @@ export class PrismaNotificationStore implements NotificationStore {
       this.guard(async () => {
         const updated = await this.client.$executeRaw`
           UPDATE "notification" SET "read_at" = clock_timestamp()
-           WHERE "workspace_id" = ${workspaceId}::uuid AND "identity_id" = ${identityId}::uuid AND "read_at" IS NULL`;
+           WHERE "workspace_id" = ${workspaceId}::uuid AND "identity_id" = ${identityId}::uuid AND "read_at" IS NULL
+             AND EXISTS (SELECT 1 FROM "workspace" w WHERE w."id" = ${workspaceId}::uuid AND w."status" = 'ACTIVE')`;
         markOutcome({ result: 'READ', count: updated, workspaceId });
         return updated;
       }),

@@ -7,6 +7,8 @@ import { isWorkspaceModality } from '../domain/workspace-modality.js';
 interface Row {
   readonly workspaceId: string;
   readonly alias: string | null;
+  readonly archivedAlias: string | null;
+  readonly previousWorkspaceId: string | null;
   readonly modality: string;
   readonly status: string;
   readonly active: boolean;
@@ -15,7 +17,8 @@ interface Row {
 
 /** Só a situação do código de inscrição; o hash não sai do banco. */
 const SUMMARY = Prisma.sql`
-  w."id"::text AS "workspaceId", w."alias", w."modality"::text AS "modality", w."status"::text AS "status",
+  w."id"::text AS "workspaceId", w."alias", w."archived_alias" AS "archivedAlias",
+  w."previous_workspace_id"::text AS "previousWorkspaceId", w."modality"::text AS "modality", w."status"::text AS "status",
   coalesce(c."code_hash" IS NOT NULL, false) AS "active", coalesce(c."revision", 0) AS "revision"`;
 const ENROLLMENT = Prisma.sql`
   LEFT JOIN LATERAL (
@@ -30,6 +33,8 @@ function toSummary(row: Row): WorkspaceSummary {
   return {
     workspaceId: row.workspaceId,
     alias: row.alias,
+    archivedAlias: row.archivedAlias,
+    previousWorkspaceId: row.previousWorkspaceId,
     modality: row.modality,
     status: row.status,
     enrollment: { active: row.active, revision: row.revision, required: row.modality === 'SHARED' },

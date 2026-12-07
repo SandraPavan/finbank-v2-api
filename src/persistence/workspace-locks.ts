@@ -11,6 +11,16 @@ export async function lockWorkspaceUse(tx: Pick<Prisma.TransactionClient, '$exec
 }
 
 /**
+ * Escrita em turma ativa: trava compartilhada e, sob ela, o estado. Falso se arquivada. O reinício (DEV-075) segura a
+ * trava exclusiva enquanto arquiva, então quem passa daqui com verdadeiro termina antes do arquivamento.
+ */
+export async function useActiveWorkspace(tx: Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw'>, id: string): Promise<boolean> {
+  await lockWorkspaceUse(tx, id);
+  const [row] = await tx.$queryRaw<{ status: string }[]>`SELECT "status"::text AS "status" FROM "workspace" WHERE "id" = ${id}::uuid`;
+  return row?.status === 'ACTIVE';
+}
+
+/**
  * Congelamento do workspace (bloqueio de integridade, DEV-044): espera as movimentações em curso, que seguram a trava
  * compartilhada, e impede novas até o fim da transação. Depois do commit, toda movimentação vê o bloqueio.
  */

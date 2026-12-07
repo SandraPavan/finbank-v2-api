@@ -104,6 +104,7 @@ describe('migrações Prisma em banco descartável', () => {
         'model WorkspaceMembership',
         'model WorkspacePreparation',
         'model WorkspacePreparationItem',
+        'model WorkspaceReset',
       ].sort(),
     );
   });
@@ -144,6 +145,7 @@ describe('migrações Prisma em banco descartável', () => {
       { migration_name: '20261218000000_pix_automatic_execution', finished: true },
       { migration_name: '20261219000000_pix_automatic_recovery', finished: true },
       { migration_name: '20261220000000_outbox_notifications', finished: true },
+      { migration_name: '20261221000000_workspace_reset', finished: true },
     ]);
   });
 
@@ -152,7 +154,7 @@ describe('migrações Prisma em banco descartável', () => {
     expect(again.code, again.output).toBe(0);
     const rows = await db.client.$queryRaw<{ total: number }[]>`
       SELECT count(*)::int AS total FROM _prisma_migrations`;
-    expect(rows[0]?.total).toBe(32);
+    expect(rows[0]?.total).toBe(33);
   });
 
   it('migrate status informa banco atualizado', async () => {
@@ -207,6 +209,7 @@ describe('migrações Prisma em banco descartável', () => {
       'workspace_membership',
       'workspace_preparation',
       'workspace_preparation_item',
+      'workspace_reset',
     ]);
   });
 
@@ -268,11 +271,14 @@ describe('migrações Prisma em banco descartável', () => {
       'user_session_expiry_order',
       'user_session_token_hash_format',
       'workspace_alias_format',
+      'workspace_archive_shape',
       'workspace_enrollment_code_hash_format',
       'workspace_enrollment_code_number',
       'workspace_membership_facilitator_only',
       'workspace_preparation_item_shape',
       'workspace_preparation_shape',
+      'workspace_reset_distinct',
+      'workspace_reset_fingerprint',
     ]);
 
     const triggers = await db.client.$queryRaw<{ tgname: string; deferred: boolean }[]>`
@@ -343,6 +349,7 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'user_identity_facilitator_status', deferred: false },
       { tgname: 'user_identity_immutable', deferred: false },
       { tgname: 'user_session_terminal', deferred: false },
+      { tgname: 'workspace_archive_stamp', deferred: false },
       { tgname: 'workspace_enrollment_code_immutable', deferred: false },
       { tgname: 'workspace_enrollment_code_no_truncate', deferred: false },
       { tgname: 'workspace_id_immutable', deferred: false },
@@ -352,6 +359,8 @@ describe('migrações Prisma em banco descartável', () => {
       { tgname: 'workspace_preparation_item_no_truncate', deferred: false },
       { tgname: 'workspace_preparation_item_same_workspace', deferred: false },
       { tgname: 'workspace_preparation_no_truncate', deferred: false },
+      { tgname: 'workspace_reset_immutable', deferred: false },
+      { tgname: 'workspace_reset_no_truncate', deferred: false },
     ]);
 
     const partial = await db.client.$queryRaw<{ indexdef: string }[]>`

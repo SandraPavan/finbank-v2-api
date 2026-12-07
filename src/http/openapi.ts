@@ -82,7 +82,7 @@ const customerState = (operationId: string, summary: string) => ({
     ],
     responses: {
       200: { description: 'Estado atual; repetir não tem efeito', headers: CORRELATION, content: json('CustomerState') },
-      ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+      ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED'),
     },
   },
 });
@@ -186,6 +186,8 @@ const ENROLLMENT_FIELDS = {
 const WORKSPACE_FIELDS = {
   workspaceId: { type: 'string', format: 'uuid' },
   alias: { type: ['string', 'null'] },
+  archivedAlias: { type: ['string', 'null'], description: 'Código da turma ao ser arquivada pelo reinício; nulo nas ativas' },
+  previousWorkspaceId: { type: ['string', 'null'], format: 'uuid', description: 'Turma anterior, quando esta nasceu de um reinício' },
   modality: { type: 'string', enum: ['SHARED', 'ISOLATED'] },
   status: { type: 'string', enum: ['ACTIVE', 'ARCHIVED'] },
   enrollment: fields(ENROLLMENT_FIELDS),
@@ -288,6 +290,14 @@ const PREPARATION_FIELDS = (withCredentials: boolean) => ({
         : {}),
     }),
   },
+});
+
+/** Reinício de turma (DEV-075): a turma nova como na preparação e a anterior, arquivada. */
+const RESET_FIELDS = (withCredentials: boolean) => ({
+  resetId: { type: 'string', format: 'uuid' },
+  previousWorkspace: fields({ workspaceId: { type: 'string', format: 'uuid' }, archivedAlias: { type: ['string', 'null'] } }),
+  workspace: fields(PREPARATION_FIELDS(withCredentials)),
+  createdAt: { type: 'string', format: 'date-time' },
 });
 
 export const OPENAPI_DOCUMENT = {
@@ -421,6 +431,20 @@ export const OPENAPI_DOCUMENT = {
         },
       },
     },
+    '/api/v1/facilitator/workspaces/{workspaceId}/reset': {
+      post: {
+        operationId: 'resetWorkspace',
+        summary: 'Reinicia a turma: cria uma nova com o mesmo código e massa do seed turma-basica, arquiva a atual (só consulta) e revoga as sessões dos clientes dela, numa transação',
+        security: SESSION_SECURITY,
+        parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, { $ref: '#/components/parameters/IdempotencyKey' }, ...CSRF_PARAMETER],
+        requestBody: { required: true, content: json('WorkspaceResetRequest') },
+        responses: {
+          200: { description: 'Repetição com a mesma chave e o mesmo conteúdo: o resultado gravado, sem credenciais', headers: CORRELATION, content: json('WorkspaceReset') },
+          201: { description: 'Turma nova com as credenciais temporárias, mostradas só nesta resposta', headers: CORRELATION, content: json('ResetWorkspace') },
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED', 'IDEMPOTENCY_CONFLICT', 'CONFIRMATION_MISMATCH', 'CREDIT_LIMIT_EXCEEDED'),
+        },
+      },
+    },
     '/api/v1/facilitator/workspaces/{workspaceId}': {
       get: {
         operationId: 'getFacilitatorWorkspace',
@@ -452,7 +476,7 @@ export const OPENAPI_DOCUMENT = {
         requestBody: { required: true, content: json('EducationalConfigChange') },
         responses: {
           200: { description: 'Nova revisão resolvida', headers: CORRELATION, content: json('EducationalConfig') },
-          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'CONFIGURATION_CONFLICT', 'EDUCATIONAL_CONFIG_INVALID'),
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'CONFIGURATION_CONFLICT', 'EDUCATIONAL_CONFIG_INVALID', 'WORKSPACE_ARCHIVED'),
         },
       },
     },
@@ -608,7 +632,7 @@ export const OPENAPI_DOCUMENT = {
         parameters: [{ $ref: '#/components/parameters/WorkspaceId' }, ...CSRF_PARAMETER],
         responses: {
           201: { description: 'Execução registrada', headers: CORRELATION, content: json('ReconciliationOutcome') },
-          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND'),
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'WORKSPACE_ARCHIVED'),
         },
       },
       get: {
@@ -1088,7 +1112,7 @@ export const OPENAPI_DOCUMENT = {
         ],
         responses: {
           200: { description: 'Emitida; repetir emite outra e revoga esta', headers: CORRELATION, content: json('IssuedCredential') },
-          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'IDENTITY_STATE_CONFLICT'),
+          ...problems(...POST, ...SESSION, ...RECOVERY, 'RESOURCE_NOT_FOUND', 'IDENTITY_STATE_CONFLICT', 'WORKSPACE_ARCHIVED'),
         },
       },
     },
@@ -1634,6 +1658,13 @@ export const OPENAPI_DOCUMENT = {
         initialCredit: { ...MONEY, description: 'Crédito inicial por cliente; 0.00 = nenhum; no máximo o limite por crédito' },
       }),
       WorkspacePreparation: fields(PREPARATION_FIELDS(false)),
+      WorkspaceResetRequest: fields({
+        confirmAlias: { type: 'string', description: 'Código atual da turma, digitado como confirmação' },
+        customers: { type: 'integer', description: 'Limites do seed turma-basica: 1 a 10' },
+        initialCredit: { ...MONEY, description: 'Crédito inicial por cliente; 0.00 = nenhum; no máximo o limite por crédito' },
+      }),
+      WorkspaceReset: fields(RESET_FIELDS(false)),
+      ResetWorkspace: fields(RESET_FIELDS(true)),
       PreparedWorkspace: fields(PREPARATION_FIELDS(true)),
       Statement: fields({
         accountId: { type: 'string', format: 'uuid' },

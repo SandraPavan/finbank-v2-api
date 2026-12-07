@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { inSpan, markOutcome } from '../../observability/tracing.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
-import { lockWorkspaceExclusive, lockWorkspaceUse } from '../../persistence/workspace-locks.js';
+import { lockWorkspaceExclusive, lockWorkspaceUse, useActiveWorkspace } from '../../persistence/workspace-locks.js';
 import type {
   IntegrityStore,
   RecordCheckInput,
@@ -101,6 +101,9 @@ export class PrismaIntegrityStore implements IntegrityStore {
           return { kind: 'DENIED' };
         }
         await lockFor(tx, input.workspaceId, input.holds);
+        if (!(await useActiveWorkspace(tx, input.workspaceId))) {
+          return { kind: 'ARCHIVED' };
+        }
         const run = await insertRun(tx, input.workspaceId, 'CHECK', input.actor, input.report);
         const actor = auditActor(input.actor);
         await insertAudit(tx, { actor, workspaceId: input.workspaceId, operation: 'RECONCILIATION_RUN', resource: 'RECONCILIATION_RUN', resourceId: run.id, changed: true, correlationId: input.correlationId });

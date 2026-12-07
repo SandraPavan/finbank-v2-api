@@ -212,7 +212,7 @@ describe('arquitetura da autorização', () => {
     }
   });
 
-  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves, dos pagamentos PIX, do PIX Automático, do BR Code e da reconciliação', () => {
+  it('nenhum outro módulo depende dela, salvo a raiz e as rotas de administração, da configuração educacional, da inscrição, do onboarding, do relógio, da preparação, das chaves, dos pagamentos PIX, do PIX Automático, do BR Code, da reconciliação e do reinício de turma', () => {
     const users = files.filter((f) => !f.path.startsWith('access/') && imports(f.text).some((s) => /\/access\//.test(s)));
     expect(users.map((f) => f.path).sort()).toEqual([
       'administration/http/facilitator-customers.controller.ts',
@@ -233,6 +233,7 @@ describe('arquitetura da autorização', () => {
       'reconciliation/http/integrity.controller.ts',
       'simulation-clock/http/simulation-clock.controller.ts',
       'workspace-preparation/http/workspace-preparation.controller.ts',
+      'workspace-reset/http/workspace-reset.controller.ts',
     ]);
   });
 
@@ -811,6 +812,7 @@ describe('arquitetura dos logs (DEV-046)', () => {
       'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
       'pix-payment/adapters/prisma-pix-payment.store.ts', 'reconciliation/adapters/prisma-integrity.store.ts', 'start-telemetry.ts',
+      'workspace-reset/adapters/prisma-workspace-reset.store.ts',
     ]);
     expect(users.filter((p) => /\/(domain|application)\//.test(p))).toEqual([]);
   });
@@ -826,7 +828,7 @@ describe('arquitetura dos logs (DEV-046)', () => {
       'bank-account/adapters/prisma-educational-credit.store.ts', 'http/access-log.ts', 'notifications/adapters/prisma-outbox-delivery.store.ts',
       'pix-automatic/adapters/prisma-pix-automatic-execution.store.ts', 'pix-automatic/adapters/prisma-worker-backlog.reader.ts',
       'pix-automatic/worker/run-worker.ts', 'pix-payment/adapters/prisma-pix-payment.store.ts', 'start-telemetry.ts', 'worker.ts',
-      'workspace-preparation/adapters/prisma-workspace-preparation.store.ts',
+      'workspace-preparation/adapters/prisma-workspace-preparation.store.ts', 'workspace-reset/adapters/prisma-workspace-reset.store.ts',
     ]);
     // O núcleo financeiro só é observado pelos chamadores, nunca instrumentado nem alterado.
     expect(users.filter((p) => /\/(domain|application)\/|payment-execution\//.test(p))).toEqual([]);

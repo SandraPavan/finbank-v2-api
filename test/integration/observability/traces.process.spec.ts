@@ -171,9 +171,15 @@ describe('traces no build real (processo filho, PostgreSQL real)', () => {
         { amount: '1.00', justification: JUSTIFICATION }, { 'idempotency-key': `chave-${randomUUID()}` });
       expect(held.body['code']).toBe('INTEGRITY_HOLD');
       expect((await pix('1.00')).body['rejectionReason']).toBe('INTEGRITY_HOLD');
+      // Reinício da turma (DEV-075): span com o resultado; credenciais, e-mails, código e chave nunca exportados.
+      const resetKey = `reset-${randomUUID()}`;
+      const reset = await facilitator.api('POST', `/facilitator/workspaces/${c.workspaceId}/reset`,
+        { confirmAlias: c.payer.person.alias, customers: 2, initialCredit: '10.00' }, { 'idempotency-key': resetKey });
+      expect(reset.status, JSON.stringify(reset.body)).toBe(201);
+      const resetSecrets = [resetKey, c.payer.person.alias ?? '', ...(reset.body['workspace'] as { customers: { email: string; temporaryCredential: string }[] }).customers.flatMap((x) => [x.email, x.temporaryCredential])];
 
       const names = () => new Set(receiver.spans.map((s) => s.name));
-      await until(() => ['auth.login', 'access.authorize', 'payment.execute', 'pix.confirm', 'reconciliation.run'].every((n) => names().has(n))
+      await until(() => ['auth.login', 'access.authorize', 'payment.execute', 'pix.confirm', 'reconciliation.run', 'workspace.reset'].every((n) => names().has(n))
         && receiver.spans.some((s) => s.traceId === parentTrace));
       const spans = receiver.spans;
 
@@ -193,6 +199,7 @@ describe('traces no build real (processo filho, PostgreSQL real)', () => {
       expect(spans.some((s) => s.name === 'pix.confirm' && attr(s, 'finbank.result') === 'REJECTED' && attr(s, 'finbank.code') === 'INTEGRITY_HOLD')).toBe(true);
       expect(spans.some((s) => s.name === 'reconciliation.run' && attr(s, 'finbank.result') === 'DIVERGENT' && attr(s, 'finbank.count') !== undefined)).toBe(true);
       expect(pixServer?.attributes?.some((a) => a.key === 'finbank.result')).toBe(true);
+      expect(spans.some((s) => s.name === 'workspace.reset' && attr(s, 'finbank.result') === 'RESET' && attr(s, 'finbank.workspace_id') === (reset.body['workspace'] as { workspaceId: string }).workspaceId)).toBe(true);
 
       // AC-04: traceparent válido continua o trace; malformado é ignorado (trace novo), sem erro.
       const continuedServer = server.find((s) => s.traceId === parentTrace);
@@ -212,7 +219,7 @@ describe('traces no build real (processo filho, PostgreSQL real)', () => {
         }
       }
       const exported = receiver.bodies.join('\n');
-      for (const secret of [PASSWORD, JUSTIFICATION, c.payer.person.email, desk.person.email, c.key.value, formatted(c.key.value), payer.token, 'finbank_session', 'idempotency', 'db.query.text', 'db.statement', 'url.query', 'user_agent']) {
+      for (const secret of [PASSWORD, JUSTIFICATION, c.payer.person.email, desk.person.email, c.key.value, formatted(c.key.value), payer.token, 'finbank_session', 'idempotency', 'db.query.text', 'db.statement', 'url.query', 'user_agent', ...resetSecrets]) {
         expect(exported, secret).not.toContain(secret);
       }
     } finally {

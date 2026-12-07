@@ -11,6 +11,7 @@ export const INTEGRITY_ERROR_CODES = [
   'ACCESS_LOST',
   'HOLD_NOT_FOUND',
   'SCOPE_DIVERGENT',
+  'WORKSPACE_ARCHIVED',
   'INTEGRITY_FAILED',
 ] as const;
 
@@ -24,6 +25,7 @@ const MESSAGES: Record<IntegrityErrorCode, string> = {
   ACCESS_LOST: 'Acesso ao workspace não confirmado',
   HOLD_NOT_FOUND: 'Nenhum bloqueio de integridade ativo para o escopo informado',
   SCOPE_DIVERGENT: 'A nova reconciliação ainda mostra divergência no escopo; o bloqueio foi mantido',
+  WORKSPACE_ARCHIVED: 'Workspace arquivado não aceita a operação',
   INTEGRITY_FAILED: 'Falha ao reconciliar ou registrar o bloqueio',
 };
 

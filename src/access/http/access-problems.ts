@@ -10,6 +10,7 @@ const CODES: Partial<Record<IdentityErrorCode, ProblemCode>> = {
   ACCESS_DENIED: 'RESOURCE_NOT_FOUND',
   INVALID_INPUT: 'RESOURCE_NOT_FOUND',
   ACCESS_CHECK_FAILED: 'TEMPORARY_UNAVAILABLE',
+  WORKSPACE_ARCHIVED: 'WORKSPACE_ARCHIVED',
 };
 
 /** Traduz erros conhecidos; os demais seguem como recebidos. */

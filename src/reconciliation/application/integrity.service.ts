@@ -117,6 +117,9 @@ export class IntegrityService {
     if (result.kind === 'DENIED') {
       throw new IntegrityError('ACCESS_LOST');
     }
+    if (result.kind === 'ARCHIVED') {
+      throw new IntegrityError('WORKSPACE_ARCHIVED');
+    }
     const customers = await this.store.customersOf(workspaceId, [...accountsOfRuns([result.run]), ...accountsOfHolds(result.createdHolds)]);
     return Object.freeze({
       run: runView(result.run, customers),

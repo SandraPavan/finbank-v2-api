@@ -94,7 +94,7 @@ describe('modalidade e código de inscrição (PactumJS, PostgreSQL real)', () =
     it('a leitura do facilitador traz modalidade, estado e situação do código, nunca o código nem o hash', async () => {
       const s = await sharedWorkspace();
       expect(await summary(s)).toEqual({
-        workspaceId: s.workspaceId, alias: s.alias, modality: 'SHARED', status: 'ACTIVE', enrollment: { active: false, revision: 0, required: true },
+        workspaceId: s.workspaceId, alias: s.alias, archivedAlias: null, previousWorkspaceId: null, modality: 'SHARED', status: 'ACTIVE', enrollment: { active: false, revision: 0, required: true },
       });
       const code = (await issue(desk, s)).body['code'] as string;
       const view = await desk.api('GET', `/facilitator/workspaces/${s.workspaceId}`);

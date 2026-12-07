@@ -9,6 +9,7 @@ export type AuditActor =
 export type AuditOperation =
   | 'BOOTSTRAP'
   | 'WORKSPACE_CREATE'
+  | 'WORKSPACE_RESET'
   | 'FACILITATOR_CREATE'
   | 'FACILITATOR_DISABLE'
   | 'FACILITATOR_ENABLE'

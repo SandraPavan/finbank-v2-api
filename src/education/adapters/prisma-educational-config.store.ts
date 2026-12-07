@@ -4,6 +4,7 @@ import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js'
 import { IdentityError } from '../../identity/domain/errors.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
+import { useActiveWorkspace } from '../../persistence/workspace-locks.js';
 import type { EducationalConfigStore, PublishResult } from '../application/educational-config.service.js';
 import { PRESET_ALL, PRESET_NONE, type Preset, type WorkspaceEducationalConfig } from '../educational-mode.js';
 
@@ -68,6 +69,9 @@ export class PrismaEducationalConfigStore implements EducationalConfigStore {
                  AND m."workspace_id" = ${next.workspaceId}::uuid`;
             if (allowed.length !== 1) {
               return 'DENIED' as const;
+            }
+            if (!(await useActiveWorkspace(tx, next.workspaceId))) {
+              throw new IdentityError('WORKSPACE_ARCHIVED');
             }
             const [row] = await tx.$queryRaw<{ id: string }[]>`
               INSERT INTO "educational_config_revision"

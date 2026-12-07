@@ -46,6 +46,7 @@ const AFTER = [
   '20261218000000_pix_automatic_execution',
   '20261219000000_pix_automatic_recovery',
   '20261220000000_outbox_notifications',
+  '20261221000000_workspace_reset',
 ];
 
 const WS = '11111111-1111-4111-8111-111111111111';

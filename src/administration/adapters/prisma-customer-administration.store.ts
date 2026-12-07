@@ -5,6 +5,7 @@ import type { PageRequest } from '../../identity/application/facilitator-workspa
 import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
+import { useActiveWorkspace } from '../../persistence/workspace-locks.js';
 import type { CredentialIssue, CustomerAdministrationStore, CustomerSummary } from '../application/customer-administration.store.js';
 import type { IdentityState } from '../application/operator.store.js';
 import { lockFacilitatorUse, type Transaction, TRANSACTION_OPTIONS } from './administration-sql.js';
@@ -69,6 +70,9 @@ export class PrismaCustomerAdministrationStore implements CustomerAdministration
         if (allowed.length !== 1) {
           return denied;
         }
+        if (!(await useActiveWorkspace(tx, access.workspaceId))) {
+          throw new IdentityError('WORKSPACE_ARCHIVED');
+        }
         const [customer] = await tx.$queryRaw<{ status: string }[]>`
           SELECT "status"::text AS "status" FROM "user_identity"
            WHERE "id" = ${customerId}::uuid AND "workspace_id" = ${access.workspaceId}::uuid AND "profile" = 'CUSTOMER'
@@ -101,7 +105,7 @@ export class PrismaCustomerAdministrationStore implements CustomerAdministration
     try {
       return await work();
     } catch (error) {
-      throw new IdentityError('ACCESS_CHECK_FAILED', databaseErrorCode(error));
+      throw error instanceof IdentityError && error.code === 'WORKSPACE_ARCHIVED' ? error : new IdentityError('ACCESS_CHECK_FAILED', databaseErrorCode(error));
     }
   }
 }

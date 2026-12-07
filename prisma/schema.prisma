@@ -284,6 +284,15 @@ model Workspace {
   pixAutomaticCycleRequests PixAutomaticCycleRequest[]
   pixAutomaticCycle         PixAutomaticWorkspaceCycle?
   outboxEvents              OutboxEvent[]
+  /// Turma anterior, quando esta nasceu de um reinício (DEV-075, L3).
+  previousWorkspaceId       String?                          @unique @map("previous_workspace_id") @db.Uuid
+  previous                  Workspace?                       @relation("WorkspaceSuccession", fields: [previousWorkspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  successor                 Workspace?                       @relation("WorkspaceSuccession")
+  /// Alias que a turma tinha ao ser arquivada pelo reinício; o alias vigente passa à sucessora.
+  archivedAlias             String?                          @map("archived_alias") @db.VarChar(40)
+  archivedAt                DateTime?                        @map("archived_at") @db.Timestamptz(3)
+  resetsFrom                WorkspaceReset?                  @relation("ResetOld")
+  resetsTo                  WorkspaceReset?                  @relation("ResetNew")
 
   @@map("workspace")
 }
@@ -376,6 +385,7 @@ model UserIdentity {
   temporary              TemporaryCredential[]
   sessions               UserSession[]
   preparations           WorkspacePreparation[]           @relation("PreparationAuthor")
+  resets                 WorkspaceReset[]                 @relation("ResetAuthor")
   preparedAs             WorkspacePreparationItem?        @relation("PreparationCustomer")
   audit                  AuditRecord[]
   educationalRevisions   EducationalConfigRevision[]
@@ -986,4 +996,21 @@ model Notification {
   @@unique([eventId, identityId], map: "notification_event_identity_key")
   @@index([workspaceId, identityId, createdAt(sort: Desc), id(sort: Desc)], map: "notification_identity_idx")
   @@map("notification")
+}
+
+/// Registro imutável de cada reinício de turma (DEV-075): uma vez por turma, com idempotência.
+model WorkspaceReset {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  oldWorkspaceId String       @unique @map("old_workspace_id") @db.Uuid
+  newWorkspaceId String       @unique @map("new_workspace_id") @db.Uuid
+  idempotencyKey String       @map("idempotency_key") @db.VarChar(128)
+  fingerprint    String       @db.Char(64)
+  createdBy      String       @map("created_by") @db.Uuid
+  correlationId  String       @map("correlation_id") @db.VarChar(64)
+  createdAt      DateTime     @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
+  old            Workspace    @relation("ResetOld", fields: [oldWorkspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  new            Workspace    @relation("ResetNew", fields: [newWorkspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  author         UserIdentity @relation("ResetAuthor", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("workspace_reset")
 }

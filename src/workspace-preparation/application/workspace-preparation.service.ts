@@ -16,11 +16,10 @@ export interface PreparedCustomerInput {
   readonly credentialHash: string;
 }
 
-export interface PreparationInput {
+/** Massa de uma turma recém-criada: compartilhada pela preparação e pelo reinício (DEV-075). */
+export interface PopulationInput {
   readonly facilitatorId: string;
   readonly seed: SeedDefinition;
-  readonly alias: string;
-  readonly modality: WorkspaceModality;
   readonly initialCreditCents: bigint;
   readonly customers: readonly PreparedCustomerInput[];
   /** Hash Argon2id de um segredo aleatório nunca revelado: a senha permanente nasce invalidada. */
@@ -28,6 +27,11 @@ export interface PreparationInput {
   readonly credentialHours: number;
   readonly maxPerAccountCents: bigint;
   readonly correlationId: string;
+}
+
+export interface PreparationInput extends PopulationInput {
+  readonly alias: string;
+  readonly modality: WorkspaceModality;
 }
 
 export interface PreparedCustomer {
@@ -118,7 +122,8 @@ export interface WorkspacePreparationDeps {
   readonly unusableSecret: () => string;
 }
 
-function view(record: PreparationRecord): PreparationView {
+/** Relatório da preparação, sem credenciais; também a parte da turma nova no reinício (DEV-075). */
+export function preparationView(record: PreparationRecord): PreparationView {
   const initialBalance = formatMoney(record.initialCreditCents);
   return {
     preparationId: record.preparationId,
@@ -176,7 +181,7 @@ export class WorkspacePreparationService {
       case 'DENIED':
         throw new WorkspacePreparationError('ACCESS_LOST');
       case 'PREPARED': {
-        const base = view(result.record);
+        const base = preparationView(result.record);
         return {
           ...base,
           customers: base.customers.map((customer, index) => ({
@@ -197,6 +202,6 @@ export class WorkspacePreparationService {
     if (record === null) {
       throw new WorkspacePreparationError('NOT_FOUND');
     }
-    return view(record);
+    return preparationView(record);
   }
 }

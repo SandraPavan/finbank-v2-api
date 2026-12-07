@@ -12,6 +12,10 @@ export interface WorkspaceEnrollmentSummary {
 export interface WorkspaceSummary {
   readonly workspaceId: string;
   readonly alias: string | null;
+  /** Código que a turma tinha ao ser arquivada pelo reinício (DEV-075); nulo nas ativas. */
+  readonly archivedAlias: string | null;
+  /** Turma anterior, quando esta nasceu de um reinício. */
+  readonly previousWorkspaceId: string | null;
   readonly modality: WorkspaceModality;
   readonly status: 'ACTIVE' | 'ARCHIVED';
   readonly enrollment: WorkspaceEnrollmentSummary;
