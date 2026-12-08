@@ -453,7 +453,7 @@ describe('reiniciar turma (PostgreSQL real)', () => {
       // Worker: a anterior não é processada nem reivindicada.
       const processing = new PixAutomaticProcessingService(new PrismaPixAutomaticProcessingStore(h.app.client), new PrismaPixAutomaticExecutor(h.app.client, { attempts: 3, firstDelaySeconds: 1, nextDelaySeconds: 1, windowSeconds: 86_400 }, { lockTimeoutMs: 200 }), {
         workerId: 'worker-reset-0001', batch: 50, leaseSeconds: 60, windowSeconds: 86_400,
-      });
+      }, { isActive: () => Promise.resolve(false) });
       const report = await processing.runCycle([s.workspaceId], 'corr-reinicio-worker');
       expect(report.workspaces[0]?.result).toBe('ARCHIVED');
       expect(await footprint(s.workspaceId)).toEqual(before);

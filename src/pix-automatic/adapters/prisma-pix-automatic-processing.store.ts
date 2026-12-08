@@ -107,7 +107,7 @@ export class PrismaPixAutomaticProcessingStore implements PixAutomaticProcessing
     return rows.map((row) => row.id);
   }
 
-  syncWorkspace(workspaceId: string, correlationId: string): Promise<SyncCounts | WorkspaceSkip> {
+  syncWorkspace(workspaceId: string, correlationId: string, variant = false): Promise<SyncCounts | WorkspaceSkip> {
     return inSpan('pix.automatic.cycle', async () => {
       const result = await this.guard(() =>
         this.client.$transaction(async (tx): Promise<SyncCounts | WorkspaceSkip> => {
@@ -116,7 +116,7 @@ export class PrismaPixAutomaticProcessingStore implements PixAutomaticProcessing
             return state;
           }
           await lockClockShared(tx, workspaceId);
-          const counts = await syncOccurrencesWithin(tx, workspaceId, await todayIn(tx, workspaceId), correlationId);
+          const counts = await syncOccurrencesWithin(tx, workspaceId, await todayIn(tx, workspaceId), correlationId, null, variant);
           await tx.$executeRaw`
             INSERT INTO "pix_automatic_workspace_cycle" ("workspace_id", "last_cycle_at", "last_correlation_id")
             VALUES (${workspaceId}::uuid, clock_timestamp(), ${correlationId})

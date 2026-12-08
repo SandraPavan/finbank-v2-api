@@ -289,7 +289,7 @@ describe('relógio simulado (PactumJS, PostgreSQL real)', () => {
   });
 
   it('today entrega data e revisão vigentes; relógios de workspaces diferentes são independentes', async () => {
-    const service = new SimulationClockService(new PrismaSimulationClockStore(h.app.client));
+    const service = new SimulationClockService(new PrismaSimulationClockStore(h.app.client), () => Promise.resolve(false));
     await grant(b);
     const initialB = await service.today(b.workspaceId ?? '');
     await change(0, '2027-01-01');

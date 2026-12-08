@@ -67,7 +67,7 @@ const releasing = (store: PixAutomaticProcessingStore, seen: string[] = []): Cla
     return (await store.release(claim)) ? 'NOT_DUE' : 'STALE';
   },
 });
-const service = (f: Fake, executor: ClaimExecutor = releasing(f.store)) => new PixAutomaticProcessingService(f.store, executor, REQUEST);
+const service = (f: Fake, executor: ClaimExecutor = releasing(f.store)) => new PixAutomaticProcessingService(f.store, executor, REQUEST, { isActive: () => Promise.resolve(false) });
 const outcomes = (change: Partial<Record<ExecutionOutcome, number>> = {}) => ({ COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0, ...change });
 
 describe('domínio do processamento', () => {

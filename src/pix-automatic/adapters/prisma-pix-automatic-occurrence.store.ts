@@ -23,12 +23,12 @@ import { FAILURE_CLASSES, SUSPENSION_REASONS } from '../domain/recovery.js';
 import {
   type Adjustment,
   type AdjustSnapshot,
-  competencesToGenerate,
   OCCURRENCE_STATUSES,
   type OccurrencePosition,
   type OccurrenceStatus,
   type PlannedOccurrence,
 } from '../domain/occurrence.js';
+import { planOccurrences } from '../application/occurrence-planning.js';
 import { requestCycleWithin } from './cycle-requests.js';
 import { businessDate, customerIn, facilitatorIn, todayIn } from './transaction-checks.js';
 
@@ -158,6 +158,7 @@ function byStatus(status: OccurrenceStatus | null): Prisma.Sql {
  * - uma auditoria do sistema por autorização com ocorrência nova;
  * - no workspace todo: SCHEDULED vencida vira DUE; DUE com vencimento futuro (retrocesso) volta a SCHEDULED.
  * Expiradas não geram, mas suas ocorrências abertas continuam pagáveis (D46). Nada movimenta saldo.
+ * `variant` vem do caso de uso que dispara a geração (DEV-081); o padrão é a regra do domínio.
  */
 export async function syncOccurrencesWithin(
   tx: Tx,
@@ -165,6 +166,7 @@ export async function syncOccurrencesWithin(
   clock: { date: BusinessDate; revision: number },
   correlationId: string,
   authorizationId: string | null = null,
+  variant = false,
 ): Promise<SyncCounts> {
   const scope = authorizationId === null ? Prisma.empty : Prisma.sql`AND a."id" = ${authorizationId}::uuid`;
   const authorizations = await tx.$queryRaw<{ id: string; dueDay: number; startDate: string; endDate: string | null; defaultAmountCents: bigint; last: string | null }[]>`
@@ -182,10 +184,11 @@ export async function syncOccurrencesWithin(
   const amounts: string[] = [];
   const statuses: string[] = [];
   for (const authorization of authorizations) {
-    const planned: readonly PlannedOccurrence[] = competencesToGenerate(
+    const planned: readonly PlannedOccurrence[] = planOccurrences(
       { dueDay: authorization.dueDay, startDate: businessDate(authorization.startDate), endDate: authorization.endDate === null ? null : businessDate(authorization.endDate) },
       clock.date,
       authorization.last,
+      variant,
     );
     for (const occurrence of planned) {
       ids.push(authorization.id);
@@ -319,9 +322,9 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
     });
   }
 
-  rescan(access: WorkspaceAccess, correlationId: string): Promise<RescanResult> {
+  rescan(access: WorkspaceAccess, correlationId: string, variant = false): Promise<RescanResult> {
     return inSpan('pix.automatic.rescan', async () => {
-      const result = await this.rescanIn(access, correlationId);
+      const result = await this.rescanIn(access, correlationId, variant);
       markOutcome(result.kind === 'DONE' ? { result: 'DONE', count: result.counts.generated } : { result: result.kind });
       return result;
     });
@@ -380,7 +383,7 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
     );
   }
 
-  private rescanIn(access: WorkspaceAccess, correlationId: string): Promise<RescanResult> {
+  private rescanIn(access: WorkspaceAccess, correlationId: string, variant: boolean): Promise<RescanResult> {
     return this.guard(() =>
       this.client.$transaction(async (tx): Promise<RescanResult> => {
         const allowed = await facilitatorIn(tx, access);
@@ -388,7 +391,7 @@ export class PrismaPixAutomaticOccurrenceStore implements PixAutomaticOccurrence
           return { kind: allowed };
         }
         await lockClockShared(tx, access.workspaceId);
-        const counts = await syncOccurrencesWithin(tx, access.workspaceId, await todayIn(tx, access.workspaceId), correlationId);
+        const counts = await syncOccurrencesWithin(tx, access.workspaceId, await todayIn(tx, access.workspaceId), correlationId, null, variant);
         await insertAudit(tx, {
           actor: { type: 'IDENTITY', identityId: access.identityId, profile: access.role },
           workspaceId: access.workspaceId,

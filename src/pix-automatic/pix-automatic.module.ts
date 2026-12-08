@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { DEFECT_SWITCH, type DefectSwitch } from '../education/application/defect-switch.js';
 import { PrismaService } from '../persistence/prisma.service.js';
 import { PrismaPixAutomaticAuthorizationStore } from './adapters/prisma-pix-automatic-authorization.store.js';
 import { PrismaPixAutomaticOccurrenceStore } from './adapters/prisma-pix-automatic-occurrence.store.js';
@@ -19,13 +20,13 @@ import { FacilitatorPixAutomaticController, PixAutomaticOccurrenceController } f
   providers: [
     {
       provide: PixAutomaticAuthorizationService,
-      useFactory: (prisma: PrismaService) => new PixAutomaticAuthorizationService(new PrismaPixAutomaticAuthorizationStore(prisma.client)),
-      inject: [PrismaService],
+      useFactory: (prisma: PrismaService, defects: DefectSwitch) => new PixAutomaticAuthorizationService(new PrismaPixAutomaticAuthorizationStore(prisma.client), defects),
+      inject: [PrismaService, DEFECT_SWITCH],
     },
     {
       provide: PixAutomaticOccurrenceService,
-      useFactory: (prisma: PrismaService) => new PixAutomaticOccurrenceService(new PrismaPixAutomaticOccurrenceStore(prisma.client)),
-      inject: [PrismaService],
+      useFactory: (prisma: PrismaService, defects: DefectSwitch) => new PixAutomaticOccurrenceService(new PrismaPixAutomaticOccurrenceStore(prisma.client), defects),
+      inject: [PrismaService, DEFECT_SWITCH],
     },
     {
       provide: PixAutomaticSchedulerService,

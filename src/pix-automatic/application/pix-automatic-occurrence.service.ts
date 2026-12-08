@@ -1,6 +1,7 @@
 // Ocorrências de PIX Automático (DEV-055): consulta pelas partes, ajuste de valor pelo recebedor, consulta e varredura
 // pelo facilitador. Nada aqui movimenta saldo nem processa ocorrência. As regras são do domínio. Desde a DEV-058, o
 // facilitador vê a série técnica de cada ocorrência e pede uma nova série para uma ocorrência suspensa (D56, D59).
+import type { DefectSwitch } from '../../education/application/defect-switch.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { formatAmount } from '../../pix-payment/domain/pix-payment.js';
 import type { BusinessDate } from '../../simulation-clock/domain/business-date.js';
@@ -18,6 +19,7 @@ import {
 } from '../domain/occurrence.js';
 import type { ExecutionRejection } from '../domain/execution.js';
 import type { FailureClass, SuspensionReason } from '../domain/recovery.js';
+import { occurrenceVariant } from './occurrence-planning.js';
 import { PixAutomaticAuthorizationError } from './pix-automatic-authorization.service.js';
 
 export interface StoredOccurrence {
@@ -98,7 +100,7 @@ export interface PixAutomaticOccurrenceStore {
    */
   adjust(access: WorkspaceAccess, occurrenceId: string, rule: (snapshot: AdjustSnapshot) => Adjustment, correlationId: string): Promise<AdjustResult>;
   /** Numa transação: facilitador e workspace reconferidos; gera as competências e atualiza a elegibilidade agora. */
-  rescan(access: WorkspaceAccess, correlationId: string): Promise<RescanResult>;
+  rescan(access: WorkspaceAccess, correlationId: string, variant: boolean): Promise<RescanResult>;
   /**
    * Numa transação: facilitador e workspace reconferidos; ocorrência e série travadas; só série suspensa de ocorrência
    * não terminal recomeça (série + 1, sem tentativas), com auditoria e pedido de ciclo imediato.
@@ -207,7 +209,10 @@ function idOf(raw: unknown): string {
 }
 
 export class PixAutomaticOccurrenceService {
-  constructor(private readonly store: PixAutomaticOccurrenceStore) {}
+  constructor(
+    private readonly store: PixAutomaticOccurrenceStore,
+    private readonly defects: DefectSwitch,
+  ) {}
 
   async listForParty(access: WorkspaceAccess, rawAuthorizationId: unknown, query: Readonly<Record<string, unknown>>): Promise<OccurrencePage> {
     const authorizationId = idOf(rawAuthorizationId);
@@ -261,7 +266,7 @@ export class PixAutomaticOccurrenceService {
   }
 
   async rescan(access: WorkspaceAccess, correlationId: string): Promise<SyncCounts> {
-    const result = await this.store.rescan(access, correlationId);
+    const result = await this.store.rescan(access, correlationId, await occurrenceVariant(this.defects, access.workspaceId));
     switch (result.kind) {
       case 'DONE':
         return Object.freeze({ ...result.counts });

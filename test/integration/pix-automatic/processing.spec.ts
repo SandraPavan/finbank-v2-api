@@ -79,7 +79,7 @@ describe('processamento do PIX Automático pelo worker (PostgreSQL real)', () =>
   const pause = (browser = desk, workspaceId = s.workspaceId) => browser.api('POST', `/facilitator/workspaces/${workspaceId}/scheduler/pause`, {});
   const resume = (browser = desk, workspaceId = s.workspaceId) => browser.api('POST', `/facilitator/workspaces/${workspaceId}/scheduler/resume`, {});
   const service = (store = storeA, executor: ClaimExecutor = new Releasing(store), workerId = 'worker-a-0001') =>
-    new PixAutomaticProcessingService(store, executor, request(workerId));
+    new PixAutomaticProcessingService(store, executor, request(workerId), { isActive: () => Promise.resolve(false) });
 
   beforeAll(async () => {
     h = await authHarness();

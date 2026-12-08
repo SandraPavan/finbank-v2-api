@@ -41,7 +41,7 @@ function service(options: { party?: boolean; adjust?: (rule: (s: AdjustSnapshot)
     adjust: (_a, _id, rule) => Promise.resolve(options.adjust?.(rule) ?? { kind: 'NOT_FOUND' }),
     rescan: () => Promise.resolve(options.rescan ?? { kind: 'DONE', counts: { generated: 2, due: 1, scheduled: 0 } }),
   };
-  return new PixAutomaticOccurrenceService(store);
+  return new PixAutomaticOccurrenceService(store, { isActive: () => Promise.resolve(false) });
 }
 
 const code = async (work: Promise<unknown>) => {

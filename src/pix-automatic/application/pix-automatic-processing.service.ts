@@ -2,8 +2,10 @@
 // varredura, reivindica as ocorrências DUE e entrega cada reivindicação ao executor, que paga pelo PaymentExecution
 // desde a DEV-057) e, para o facilitador vinculado, estado, pausa e retomada da própria turma. A reivindicação não é
 // compromisso financeiro; o compromisso é a transação do executor.
+import type { DefectSwitch } from '../../education/application/defect-switch.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { type Claim, pauseChange, type WorkspaceSkip } from '../domain/processing.js';
+import { occurrenceVariant } from './occurrence-planning.js';
 import { PixAutomaticAuthorizationError } from './pix-automatic-authorization.service.js';
 import type { SyncCounts } from './pix-automatic-occurrence.service.js';
 
@@ -26,7 +28,7 @@ export interface PixAutomaticProcessingStore {
   /** Workspaces ACTIVE, não pausados, com autorização ACTIVE ou ocorrência aberta. */
   activeWorkspaces(): Promise<readonly string[]>;
   /** Gera e atualiza a elegibilidade pela data vigente (mesma função da varredura) e registra o último ciclo. */
-  syncWorkspace(workspaceId: string, correlationId: string): Promise<SyncCounts | WorkspaceSkip>;
+  syncWorkspace(workspaceId: string, correlationId: string, variant: boolean): Promise<SyncCounts | WorkspaceSkip>;
   /**
    * Reivindica até `batch` ocorrências DUE livres, com lease pelo tempo real do banco; nada se pausado ou arquivado.
    * Desde a DEV-058, suspende antes as séries com a janela vencida e não reivindica suspensas nem as que aguardam a
@@ -70,6 +72,7 @@ export class PixAutomaticProcessingService {
     private readonly store: PixAutomaticProcessingStore,
     private readonly executor: ClaimExecutor,
     private readonly claimRequest: ClaimRequest,
+    private readonly defects: DefectSwitch,
   ) {}
 
   /**
@@ -99,7 +102,7 @@ export class PixAutomaticProcessingService {
 
   private async runWorkspace(workspaceId: string, correlationId: string): Promise<WorkspaceCycleResult> {
     try {
-      const counts = await this.store.syncWorkspace(workspaceId, correlationId);
+      const counts = await this.store.syncWorkspace(workspaceId, correlationId, await occurrenceVariant(this.defects, workspaceId));
       if (typeof counts === 'string') {
         return { workspaceId, result: counts };
       }

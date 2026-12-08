@@ -27,6 +27,8 @@ const stored: StoredAuthorization = {
 
 const body = { payerKeyType: 'EMAIL', payerKey: 'pagador@example.test', description: 'Academia', defaultAmount: '89.90', suggestedLimit: '120.00', dueDay: 31, startDate: '2027-01-10' };
 
+const OFF = { isActive: () => Promise.resolve(false) };
+
 function storeWith(create: CreateResult, decideResult: (rule: (s: DecisionSnapshot) => unknown) => DecideResult = () => ({ kind: 'NOT_FOUND' })) {
   const seen: { terms?: (today: BusinessDate) => readonly string[] } = {};
   const store: PixAutomaticAuthorizationStore = {
@@ -56,7 +58,7 @@ async function codeOf(work: Promise<unknown>): Promise<string> {
 describe('serviço da autorização', () => {
   it('apresenta a outra parte mascarada, o papel de quem consulta e valores em texto', async () => {
     const { store, seen } = storeWith({ kind: 'RECORDED', authorization: stored, replayed: false });
-    const service = new PixAutomaticAuthorizationService(store);
+    const service = new PixAutomaticAuthorizationService(store, OFF);
     const created = await service.create(as(RECEIVER), 'auto-0001', body, 'corr-0001');
     expect(created.authorization).toEqual({
       authorizationId: ID, role: 'RECEIVER', status: 'PENDING', statusChangedBy: null, frequency: 'MONTHLY', description: 'Academia',
@@ -79,7 +81,7 @@ describe('serviço da autorização', () => {
     [{ kind: 'SELF' }, 'SELF_AUTHORIZATION'],
     [{ kind: 'CONFLICT' }, 'IDEMPOTENCY_CONFLICT'],
   ])('solicitação %j vira %s', async (result, code) => {
-    const service = new PixAutomaticAuthorizationService(storeWith(result).store);
+    const service = new PixAutomaticAuthorizationService(storeWith(result).store, OFF);
     expect(await codeOf(service.create(as(RECEIVER), 'auto-0001', body, 'corr-0001'))).toBe(code);
   });
 
@@ -89,7 +91,7 @@ describe('serviço da autorização', () => {
     const service = (result: DecideResult) => new PixAutomaticAuthorizationService(storeWith({ kind: 'CONFLICT' }, () => {
       calls += 1;
       return result;
-    }).store);
+    }).store, OFF);
     expect(await codeOf(service(refused('FORBIDDEN')).approve(as(RECEIVER), 'nao-e-uuid', { approvedLimit: '100.00' }, 'c'))).toBe('NOT_FOUND');
     expect(calls).toBe(0);
     expect(await codeOf(service(refused('FORBIDDEN')).approve(as(RECEIVER), ID, { approvedLimit: '100.00' }, 'c'))).toBe('FORBIDDEN');
@@ -108,14 +110,14 @@ describe('serviço da autorização', () => {
     const service = new PixAutomaticAuthorizationService(storeWith({ kind: 'CONFLICT' }, (rule) => {
       decided = rule(snapshot);
       return { kind: 'RECORDED', authorization: { ...stored, status: 'ACTIVE', statusChangedBy: 'PAYER', approvedLimitCents: 10_000n }, replayed: false };
-    }).store);
+    }).store, OFF);
     const result = await service.approve(as(PAYER), ID, { approvedLimit: '100.00' }, 'c');
     expect(decided).toEqual({ kind: 'APPLY', status: 'ACTIVE', approvedLimitCents: 10_000n, actor: 'PAYER' });
     expect(result.authorization).toMatchObject({ status: 'ACTIVE', approvedLimit: '100.00' });
   });
 
   it('lista com cursor quando há continuação; consulta de terceiro é 404', async () => {
-    const service = new PixAutomaticAuthorizationService(storeWith({ kind: 'CONFLICT' }).store);
+    const service = new PixAutomaticAuthorizationService(storeWith({ kind: 'CONFLICT' }).store, OFF);
     const page = await service.list(as(RECEIVER), { limit: '1' });
     expect(page.items).toHaveLength(1);
     expect(page.nextCursor).toEqual(expect.any(String));

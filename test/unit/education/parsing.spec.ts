@@ -194,9 +194,9 @@ describe('parseOperation', () => {
 
 describe('catálogo', () => {
   it('catálogo vigente: defeitos e presets válidos, versionado e congelado', () => {
-    expect(DEFECT_CATALOG.version).toBe('2026.12.4');
+    expect(DEFECT_CATALOG.version).toBe('2026.12.5');
     expect(DEFECT_CATALOG.operations).toBe(OPERATION_KEYS);
-    expect(DEFECT_CATALOG.defects).toHaveLength(7);
+    expect(DEFECT_CATALOG.defects).toHaveLength(8);
     for (const defect of DEFECT_CATALOG.defects) {
       expect(defect.id).toMatch(DEFECT_ID_PATTERN);
       expect(defect.affectsSecurity).toBe(false);
@@ -206,7 +206,7 @@ describe('catálogo', () => {
     }
     // Dois defeitos ficam restritos ao uso local.
     expect(DEFECT_CATALOG.defects.filter((defect) => !defect.allowedEnvironments.includes('SHARED'))).toHaveLength(2);
-    expect(DEFECT_CATALOG.labPresets).toHaveLength(4);
+    expect(DEFECT_CATALOG.labPresets).toHaveLength(5);
     const ids = DEFECT_CATALOG.defects.map((defect) => defect.id);
     for (const preset of DEFECT_CATALOG.labPresets) {
       expect(preset.codeHash).toMatch(/^[0-9a-f]{64}$/);
@@ -223,7 +223,7 @@ describe('catálogo', () => {
     }
   });
 
-  it('lista pública de operações: todas as operações de cliente, chaves válidas e únicas', () => {
+  it('lista pública de operações: todas as operações de cliente e a etapa de geração do PIX Automático, chaves válidas e únicas', () => {
     expect(OPERATION_KEYS).toEqual([
       'ACCOUNT_OPENING_REQUEST',
       'ACCOUNT_OPENING_STATUS',
@@ -246,6 +246,7 @@ describe('catálogo', () => {
       'PIX_AUTOMATIC_AUTHORIZATION_CANCEL',
       'PIX_AUTOMATIC_OCCURRENCE_LIST',
       'PIX_AUTOMATIC_OCCURRENCE_ADJUST',
+      'PIX_AUTOMATIC_OCCURRENCE_SYNC',
     ]);
     expect(new Set(OPERATION_KEYS).size).toBe(OPERATION_KEYS.length);
     for (const key of OPERATION_KEYS) {

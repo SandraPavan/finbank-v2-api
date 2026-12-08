@@ -43,7 +43,7 @@ export class PrismaSimulationClockStore implements SimulationClockStore {
     });
   }
 
-  publish(access: WorkspaceAccess, revision: number, date: BusinessDate, correlationId: string): Promise<ClockPublishResult> {
+  publish(access: WorkspaceAccess, revision: number, date: BusinessDate, correlationId: string, variant = false): Promise<ClockPublishResult> {
     return this.guard(async () => {
       try {
         return await this.client.$transaction(
@@ -81,7 +81,7 @@ export class PrismaSimulationClockStore implements SimulationClockStore {
             // PIX Automático pela nova data, nesta ordem: competências geradas e elegibilidade atualizada (DEV-055) antes da
             // expiração, para um salto além da data final ainda gerar as competências válidas (D46); depois, as
             // autorizações vencidas expiram. Retroceder não reativa nada nem remove ocorrências.
-            await syncOccurrencesWithin(tx, access.workspaceId, { date, revision }, correlationId);
+            await syncOccurrencesWithin(tx, access.workspaceId, { date, revision }, correlationId, null, variant);
             await expireAuthorizationsWithin(tx, access.workspaceId, date, correlationId);
             return 'PUBLISHED' as const;
           },

@@ -1,5 +1,6 @@
 // Autorização de PIX Automático pelo próprio cliente (DEV-054): solicitação, decisão, cancelamento e consulta.
 // Nada aqui movimenta saldo. As regras são do domínio; a persistência só as aplica na transação.
+import type { DefectSwitch } from '../../education/application/defect-switch.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
 import { formatAmount, presentRecipient, type Recipient } from '../../pix-payment/domain/pix-payment.js';
 import type { BusinessDate } from '../../simulation-clock/domain/business-date.js';
@@ -24,6 +25,7 @@ import {
   parseListQuery,
   termsViolations,
 } from '../domain/authorization.js';
+import { occurrenceVariant } from './occurrence-planning.js';
 
 /** Dados de uma parte como estão no cadastro; só a apresentação os mascara. */
 export interface PartyData {
@@ -77,9 +79,17 @@ export interface PixAutomaticAuthorizationStore {
   create(access: WorkspaceAccess, input: CreateInput, terms: (today: BusinessDate) => readonly string[], correlationId: string): Promise<CreateResult>;
   /**
    * Numa transação: parte e workspace reconferidos; trava da data vigente antes da linha; linha travada; a regra
-   * (`rule`) decide sobre o estado lido; transição e auditoria quando aplicada.
+   * (`rule`) decide sobre o estado lido; transição e auditoria quando aplicada. `variant` segue para a geração das
+   * competências da aprovação (DEV-081).
    */
-  decide(access: WorkspaceAccess, authorizationId: string, action: AuthorizationAction, rule: (snapshot: DecisionSnapshot) => Decision, correlationId: string): Promise<DecideResult>;
+  decide(
+    access: WorkspaceAccess,
+    authorizationId: string,
+    action: AuthorizationAction,
+    rule: (snapshot: DecisionSnapshot) => Decision,
+    correlationId: string,
+    variant: boolean,
+  ): Promise<DecideResult>;
   /** Autorização em que a identidade é recebedora ou pagadora; null caso contrário. */
   find(workspaceId: string, identityId: string, authorizationId: string): Promise<StoredAuthorization | null>;
   /** Da mais recente para a mais antiga (desempate pelo id), estritamente depois de `after`. */
@@ -147,7 +157,10 @@ const REFUSAL: Record<Exclude<Decision['kind'], 'APPLY' | 'REPLAY'>, Authorizati
 };
 
 export class PixAutomaticAuthorizationService {
-  constructor(private readonly store: PixAutomaticAuthorizationStore) {}
+  constructor(
+    private readonly store: PixAutomaticAuthorizationStore,
+    private readonly defects: DefectSwitch,
+  ) {}
 
   async create(access: WorkspaceAccess, rawKey: unknown, body: unknown, correlationId: string): Promise<{ authorization: AuthorizationView; replayed: boolean }> {
     const idempotencyKey = parseAuthorizationIdempotencyKey(rawKey);
@@ -227,7 +240,8 @@ export class PixAutomaticAuthorizationService {
     rule: (snapshot: DecisionSnapshot) => Decision,
     correlationId: string,
   ): Promise<{ authorization: AuthorizationView; replayed: boolean }> {
-    const result = await this.store.decide(access, id, action, rule, correlationId);
+    const variant = action === 'APPROVE' ? await occurrenceVariant(this.defects, access.workspaceId) : false;
+    const result = await this.store.decide(access, id, action, rule, correlationId, variant);
     switch (result.kind) {
       case 'RECORDED':
         return { authorization: view(result.authorization, access.identityId), replayed: result.replayed };

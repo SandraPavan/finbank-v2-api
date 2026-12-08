@@ -16,10 +16,13 @@ export interface SimulationClockStore {
   current(workspaceId: string): Promise<ClockState | null>;
   /**
    * Grava a revisão `revision` numa transação, com auditoria, reconferindo o vínculo do ator e o estado do workspace.
-   * CONFLICT se a revisão já existe.
+   * CONFLICT se a revisão já existe. `variant` segue para a geração das competências na mesma transação (DEV-081).
    */
-  publish(access: WorkspaceAccess, revision: number, date: BusinessDate, correlationId: string): Promise<ClockPublishResult>;
+  publish(access: WorkspaceAccess, revision: number, date: BusinessDate, correlationId: string, variant: boolean): Promise<ClockPublishResult>;
 }
+
+/** Consulta, por turma, da variante educacional da geração disparada pela mudança de data (DEV-081). */
+export type GenerationVariant = (workspaceId: string) => Promise<boolean>;
 
 export interface ClockView extends ClockState {
   readonly workspaceId: string;
@@ -58,7 +61,10 @@ export class ClockWorkspaceNotFoundError extends Error {
 
 /** Relógio simulado por workspace: consulta e alteração pelo facilitador e leitura para consumidores do servidor. */
 export class SimulationClockService {
-  constructor(private readonly store: SimulationClockStore) {}
+  constructor(
+    private readonly store: SimulationClockStore,
+    private readonly generationVariant: GenerationVariant,
+  ) {}
 
   /** Data de negócio vigente; consumidores registram a revisão usada. */
   async today(workspaceId: string): Promise<ClockState> {
@@ -86,7 +92,7 @@ export class SimulationClockService {
     // Contra a data da revisão base: se outra mudança entrar antes, a gravação desta revisão falha por conflito.
     assertClockStep(current.date, date);
     const next: ClockState = { date, revision: current.revision + 1 };
-    const result = await this.store.publish(access, next.revision, date, correlationId);
+    const result = await this.store.publish(access, next.revision, date, correlationId, await this.generationVariant(access.workspaceId));
     if (result === 'CONFLICT') {
       throw new ClockConflictError();
     }

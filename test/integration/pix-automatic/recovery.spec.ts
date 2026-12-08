@@ -64,7 +64,7 @@ describe('recuperação do PIX Automático (PostgreSQL real)', () => {
   /** Um ciclo do worker na turma; devolve só as contagens. */
   async function cycle(options: { policy?: RecoveryPolicy; windowSeconds?: number; correlationId?: string } = {}) {
     const executor = new PrismaPixAutomaticExecutor(h.app.client, options.policy ?? FAST, { lockTimeoutMs: 200 });
-    const service = new PixAutomaticProcessingService(store, executor, request({ windowSeconds: options.windowSeconds ?? DAY }));
+    const service = new PixAutomaticProcessingService(store, executor, request({ windowSeconds: options.windowSeconds ?? DAY }), { isActive: () => Promise.resolve(false) });
     const [result] = (await service.runCycle([s.workspaceId], options.correlationId ?? `corr-rec-${randomUUID().slice(0, 8)}`)).workspaces;
     return result?.result === 'DONE' ? { ...result.outcomes, claimed: result.claimed, failed: result.failed } : result?.result;
   }

@@ -80,7 +80,7 @@ describe('outbox e notificações do PIX Automático (PostgreSQL real)', () => {
   const cycle = (policy = RECOVERY, correlationId = `corr-ntf-${randomUUID().slice(0, 8)}`) =>
     new PixAutomaticProcessingService(new PrismaPixAutomaticProcessingStore(h.app.client), new PrismaPixAutomaticExecutor(h.app.client, policy, { lockTimeoutMs: 200 }), {
       workerId: 'worker-n-0001', batch: 50, leaseSeconds: 60, windowSeconds: 86_400,
-    }).runCycle([s.workspaceId], correlationId);
+    }, { isActive: () => Promise.resolve(false) }).runCycle([s.workspaceId], correlationId);
   /** Trava uma linha em outra transação enquanto `work` roda (falha transitória real por lock_timeout). */
   async function holding<T>(sql: (tx: { $queryRaw: PrismaService['client']['$queryRaw'] }) => Promise<unknown>, work: () => Promise<T>): Promise<T> {
     let release = (): void => undefined;

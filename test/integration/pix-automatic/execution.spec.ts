@@ -57,7 +57,7 @@ describe('execução recorrente do PIX Automático (PostgreSQL real)', () => {
   const balance = async (accountId: string) => (await h.db.client.account.findUniqueOrThrow({ where: { id: accountId } })).balanceCents;
   const openClaims = () => h.db.client.pixAutomaticClaim.count({ where: { workspaceId: s.workspaceId, releasedAt: null } });
   const cycle = (correlationId = `corr-exec-${randomUUID().slice(0, 8)}`, store = storeA, executor = executorA, workerId = 'worker-a-0001') =>
-    new PixAutomaticProcessingService(store, executor, request(workerId)).runCycle([s.workspaceId], correlationId);
+    new PixAutomaticProcessingService(store, executor, request(workerId), { isActive: () => Promise.resolve(false) }).runCycle([s.workspaceId], correlationId);
   const outcomesOf = async (correlationId?: string) => {
     const [result] = (await cycle(correlationId)).workspaces;
     return result?.result === 'DONE' ? { ...result.outcomes, failed: result.failed } : result?.result;

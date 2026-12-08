@@ -316,7 +316,15 @@ describe('arquitetura dos modos educacionais', () => {
     const outside = files.filter((f) => !f.path.startsWith('education/'));
     const composers = outside.filter((f) => imports(f.text).some((s) => /\/education\/education\.module\.js$/.test(s)));
     expect(composers.map((f) => f.path)).toEqual(['app.module.ts']);
-    for (const file of outside.filter((f) => f.path !== 'app.module.ts')) {
+    // O worker (processo sem NestJS) compõe a mesma porta à mão (DEV-081): porta, armazenamento da configuração e catálogo.
+    const worker = outside.find((f) => f.path === 'worker.ts');
+    expect(imports(worker?.text ?? '').filter((s) => /\/education\//.test(s)).sort()).toEqual([
+      './education/adapters/prisma-educational-config.store.js',
+      './education/application/defect-switch.js',
+      './education/defect-catalog.js',
+    ]);
+    expect(worker?.text).toMatch(/new ConfiguredDefectSwitch\(\{ store: new PrismaEducationalConfigStore\(prisma\.client\), catalog: DEFECT_CATALOG, environment: config\.environment \}\)/);
+    for (const file of outside.filter((f) => f.path !== 'app.module.ts' && f.path !== 'worker.ts')) {
       for (const spec of imports(file.text).filter((s) => /\/education\//.test(s))) {
         expect(spec, file.path).toMatch(/\/education\/application\/defect-switch\.js$/);
       }
@@ -376,9 +384,16 @@ describe('arquitetura do relógio simulado', () => {
   });
 
   it('não depende dos módulos financeiros, educacionais ou de autenticação, nem escreve saldos', () => {
+    const composition = 'simulation-clock/simulation-clock.module.ts';
     for (const file of module) {
-      expect(imports(file.text).join(' '), file.path).not.toMatch(/payment-execution|reconciliation|education|administration|authentication/);
+      // A composição entrega ao caso de uso a consulta da geração do PIX Automático (DEV-081): só a porta e essa consulta.
+      const deps = imports(file.text).filter((s) => file.path !== composition || !/^\.\.\/education\/application\/defect-switch\.js$|^\.\.\/pix-automatic\/application\/occurrence-planning\.js$/.test(s));
+      expect(deps.join(' '), file.path).not.toMatch(/payment-execution|reconciliation|education|administration|authentication|pix-automatic\/application/);
       expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
+    }
+    const application = module.filter((f) => f.path.startsWith('simulation-clock/application/'));
+    for (const file of application) {
+      expect(file.text, file.path).not.toMatch(/DEFECT_SWITCH|DefectSwitch|d-[0-9a-f]{16}/);
     }
   });
 
@@ -388,7 +403,7 @@ describe('arquitetura do relógio simulado', () => {
       'app.module.ts', 'bank-account/domain/statement.ts', 'http/openapi.ts', 'onboarding/onboarding.module.ts',
       'payment-execution/adapters/prisma-account-ledger.reader.ts', 'persistence/calendar-period-sql.ts', 'persistence/clock-locks.ts',
       'pix-automatic/adapters/prisma-pix-automatic-authorization.store.ts', 'pix-automatic/adapters/prisma-pix-automatic-occurrence.store.ts',
-      'pix-automatic/adapters/transaction-checks.ts', 'pix-automatic/application/pix-automatic-authorization.service.ts',
+      'pix-automatic/adapters/transaction-checks.ts', 'pix-automatic/application/occurrence-planning.ts', 'pix-automatic/application/pix-automatic-authorization.service.ts',
       'pix-automatic/application/pix-automatic-occurrence.service.ts', 'pix-automatic/domain/authorization.ts', 'pix-automatic/domain/execution.ts',
       'pix-automatic/domain/occurrence.ts', 'pix-payment/domain/pix-payment.ts',
     ]);
@@ -615,6 +630,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
       'pix-automatic/adapters/prisma-pix-automatic-processing.store.ts',
       'pix-automatic/adapters/prisma-worker-backlog.reader.ts',
       'pix-automatic/adapters/transaction-checks.ts',
+      'pix-automatic/application/occurrence-planning.ts',
       'pix-automatic/application/pix-automatic-authorization.service.ts',
       'pix-automatic/application/pix-automatic-occurrence.service.ts',
       'pix-automatic/application/pix-automatic-processing.service.ts',
@@ -635,7 +651,7 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
     for (const file of module.filter((f) => /^pix-automatic\/(domain|application)\//.test(f.path))) {
       for (const spec of imports(file.text)) {
         expect(spec, file.path).toMatch(
-          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/(authorization|occurrence)\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^\.\.\/\.\.\/shared\/failure-class\.js$|^node:crypto$/,
+          /^\.\.\/domain\/|^\.\/pix-automatic-(authorization|occurrence)\.service\.js$|^\.\/occurrence-planning\.js$|^\.\.\/\.\.\/education\/application\/defect-switch\.js$|^\.\/(authorization|occurrence)\.js$|^\.\.\/\.\.\/identity\/domain\/workspace-access\.js$|^\.\.\/\.\.\/pix-key\/domain\/pix-key\.js$|^\.\.\/\.\.\/pix-payment\/domain\/pix-payment\.js$|^\.\.\/\.\.\/simulation-clock\/domain\/business-date\.js$|^\.\.\/\.\.\/shared\/failure-class\.js$|^node:crypto$/,
         );
       }
       expect(file.text, file.path).not.toMatch(/new Date\(\)|Date\.now|console\.|Logger/);
@@ -647,7 +663,15 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
     for (const file of module) {
       expect(file.text, file.path).not.toMatch(FINANCIAL_WRITE);
       expect(file.text, file.path).not.toMatch(/balance_cents|balanceCents|ledger_entry|payment_operation/);
-      expect(imports(file.text).join(' '), file.path).not.toMatch(/reconciliation|education|authentication|administration/);
+      // Só a porta de consulta, como tipo, na aplicação; a composição injeta (DEV-081).
+      const outside = imports(file.text).filter((s) => !/education\/application\/defect-switch\.js$/.test(s));
+      expect(outside.join(' '), file.path).not.toMatch(/reconciliation|education|authentication|administration/);
+      if (imports(file.text).length !== outside.length) {
+        expect(/^pix-automatic\/(application\/|pix-automatic\.module\.ts$)/.test(file.path), file.path).toBe(true);
+        if (file.path.startsWith('pix-automatic/application/')) {
+          expect(file.text, file.path).toMatch(/import type \{ DefectSwitch \} from '\.\.\/\.\.\/education\/application\/defect-switch\.js'/);
+        }
+      }
       const core = imports(file.text).filter((s) => s.includes('payment-execution'));
       expect(core.sort(), file.path).toEqual(file.path === executor ? ['../../payment-execution/adapters/prisma-payment-execution.store.js', '../../payment-execution/domain/errors.js'] : []);
     }
@@ -673,7 +697,9 @@ describe('arquitetura do PIX Automático (DEV-054 a DEV-057)', () => {
 
   it('só a raiz compõe o módulo; o relógio usa apenas a expiração e a sincronização dos adaptadores; o contrato HTTP lê só constantes do domínio', () => {
     const users = files.filter((f) => !f.path.startsWith('pix-automatic/') && imports(f.text).some((s) => /\/pix-automatic\//.test(s)));
-    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'config/worker-config.ts', 'http/openapi.ts', 'simulation-clock/adapters/prisma-simulation-clock.store.ts', 'worker-healthcheck.ts', 'worker.ts']);
+    expect(users.map((f) => f.path).sort()).toEqual(['app.module.ts', 'config/worker-config.ts', 'http/openapi.ts', 'simulation-clock/adapters/prisma-simulation-clock.store.ts', 'simulation-clock/simulation-clock.module.ts', 'worker-healthcheck.ts', 'worker.ts']);
+    // A composição do relógio usa só a consulta da geração (DEV-081).
+    expect(imports(files.find((f) => f.path === 'simulation-clock/simulation-clock.module.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/application/occurrence-planning.js']);
     // A configuração do worker só lê o tipo da política de recuperação (DEV-058, D58).
     expect(imports(files.find((f) => f.path === 'config/worker-config.ts')?.text ?? '').filter((s) => s.includes('pix-automatic'))).toEqual(['../pix-automatic/domain/recovery.js']);
     const clock = files.find((f) => f.path === 'simulation-clock/adapters/prisma-simulation-clock.store.ts')?.text ?? '';

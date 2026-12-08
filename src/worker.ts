@@ -1,9 +1,12 @@
-// Worker de PIX Automático (DEV-056; execução pelo PaymentExecution desde a DEV-057; entrega da outbox desde a DEV-059): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
+// Worker de PIX Automático (DEV-056; execução pelo PaymentExecution desde a DEV-057; entrega da outbox desde a DEV-059; porta de defeitos desde a DEV-081): processo próprio, sem HTTP, com composição manual dos mesmos adaptadores e casos
 // de uso da API. Partida: `node --import ./dist/telemetry-worker.js dist/worker.js`. Conecta pelo usuário de execução.
 // SIGTERM ou SIGINT: não começa trabalho novo, conclui o que já reivindicou e fecha a conexão.
 import { randomBytes } from 'node:crypto';
 import { InvalidConfigError } from './config/app-config.js';
 import { loadWorkerConfig } from './config/worker-config.js';
+import { PrismaEducationalConfigStore } from './education/adapters/prisma-educational-config.store.js';
+import { ConfiguredDefectSwitch } from './education/application/defect-switch.js';
+import { DEFECT_CATALOG } from './education/defect-catalog.js';
 import { JsonLog, WORKER_SERVICE } from './observability/json-log.js';
 import { DatabaseUnavailableError } from './persistence/database-errors.js';
 import { PrismaOutboxDeliveryStore } from './notifications/adapters/prisma-outbox-delivery.store.js';
@@ -28,6 +31,9 @@ async function start(): Promise<void> {
   process.once('SIGINT', onSignal);
   try {
     const store = new PrismaPixAutomaticProcessingStore(prisma.client);
+    // Mesma porta da API (DEV-081): lê a configuração da turma a cada consulta, sem cache; falha de leitura resulta no
+    // comportamento padrão.
+    const defects = new ConfiguredDefectSwitch({ store: new PrismaEducationalConfigStore(prisma.client), catalog: DEFECT_CATALOG, environment: config.environment });
     // Identidade opaca por processo: sem host, usuário ou caminho.
     const workerId = `w-${randomBytes(8).toString('hex')}`;
     const service = new PixAutomaticProcessingService(store, new PrismaPixAutomaticExecutor(prisma.client, config.recovery), {
@@ -35,7 +41,7 @@ async function start(): Promise<void> {
       batch: config.claimBatch,
       leaseSeconds: config.leaseSeconds,
       windowSeconds: config.recovery.windowSeconds,
-    });
+    }, defects);
     const outbox = new OutboxDeliveryService(new PrismaOutboxDeliveryStore(prisma.client), { batch: config.outbox.batch, policy: config.outbox.policy });
     // Totais das filas só com as métricas ligadas (DEV-063): sem consulta extra quando nada é enviado.
     const backlog = config.metricExport.exporter === 'otlp' ? new PrismaWorkerBacklogReader(prisma.client) : null;

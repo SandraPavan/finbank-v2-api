@@ -167,9 +167,16 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
     });
   }
 
-  decide(access: WorkspaceAccess, authorizationId: string, action: AuthorizationAction, rule: (snapshot: DecisionSnapshot) => Decision, correlationId: string): Promise<DecideResult> {
+  decide(
+    access: WorkspaceAccess,
+    authorizationId: string,
+    action: AuthorizationAction,
+    rule: (snapshot: DecisionSnapshot) => Decision,
+    correlationId: string,
+    variant = false,
+  ): Promise<DecideResult> {
     return inSpan('pix.automatic.decide', async () => {
-      const result = await this.decideIn(access, authorizationId, action, rule, correlationId);
+      const result = await this.decideIn(access, authorizationId, action, rule, correlationId, variant);
       markOutcome(result.kind === 'RECORDED'
         ? { result: result.replayed ? 'REPLAYED' : result.authorization.status, operationType: action, operationId: result.authorization.id }
         : { result: result.kind === 'REFUSED' ? result.decision : result.kind, operationType: action });
@@ -296,6 +303,7 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
     action: AuthorizationAction,
     rule: (snapshot: DecisionSnapshot) => Decision,
     correlationId: string,
+    variant: boolean,
   ): Promise<DecideResult> {
     return this.guard(() =>
       this.client.$transaction(async (tx): Promise<DecideResult> => {
@@ -370,7 +378,7 @@ export class PrismaPixAutomaticAuthorizationStore implements PixAutomaticAuthori
         // Efeitos nas ocorrências, na mesma transação (DEV-055): a aprovação gera as competências; o cancelamento
         // cancela as ainda não processadas (D46).
         if (decision.status === 'ACTIVE') {
-          await syncOccurrencesWithin(tx, access.workspaceId, today, correlationId, authorizationId);
+          await syncOccurrencesWithin(tx, access.workspaceId, today, correlationId, authorizationId, variant);
         } else if (decision.status === 'CANCELLED') {
           await cancelOpenOccurrencesWithin(tx, access.workspaceId, authorizationId, decision.actor);
         }

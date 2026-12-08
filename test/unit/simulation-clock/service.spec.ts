@@ -17,6 +17,7 @@ import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-acc
 const WS = '11111111-1111-4111-8111-111111111111';
 const access: WorkspaceAccess = { identityId: '22222222-2222-4222-8222-222222222222', workspaceId: WS, role: 'FACILITATOR' };
 const at = (date: string, revision: number): ClockState => ({ date: date as BusinessDate, revision });
+const clock = (s: SimulationClockStore) => new SimulationClockService(s, () => Promise.resolve(false));
 
 function store(state: ClockState | null, result: ClockPublishResult = 'PUBLISHED') {
   return {
@@ -27,12 +28,12 @@ function store(state: ClockState | null, result: ClockPublishResult = 'PUBLISHED
 
 describe('serviço do relógio simulado', () => {
   it('today devolve data e revisão vigentes; workspace inexistente é erro tipado', async () => {
-    expect(await new SimulationClockService(store(at('2026-11-25', 0))).today(WS)).toEqual({ date: '2026-11-25', revision: 0 });
-    await expect(new SimulationClockService(store(null)).today(WS)).rejects.toBeInstanceOf(ClockWorkspaceNotFoundError);
+    expect(await clock(store(at('2026-11-25', 0))).today(WS)).toEqual({ date: '2026-11-25', revision: 0 });
+    await expect(clock(store(null)).today(WS)).rejects.toBeInstanceOf(ClockWorkspaceNotFoundError);
   });
 
   it('read informa workspace e fuso', async () => {
-    expect(await new SimulationClockService(store(at('2026-11-25', 3))).read(access)).toEqual({
+    expect(await clock(store(at('2026-11-25', 3))).read(access)).toEqual({
       workspaceId: WS, date: '2026-11-25', revision: 3, timeZone: 'America/Sao_Paulo',
     });
   });
@@ -40,43 +41,43 @@ describe('serviço do relógio simulado', () => {
   it('avança e retrocede gravando a revisão seguinte', async () => {
     for (const date of ['2027-04-30', '2001-01-01']) {
       const s = store(at('2026-11-25', 2));
-      expect(await new SimulationClockService(s).change(access, 2, date, 'corr-0001')).toMatchObject({ date, revision: 3 });
-      expect(s.publish).toHaveBeenCalledWith(access, 3, date, 'corr-0001');
+      expect(await clock(s).change(access, 2, date, 'corr-0001')).toMatchObject({ date, revision: 3 });
+      expect(s.publish).toHaveBeenCalledWith(access, 3, date, 'corr-0001', false);
     }
   });
 
   it('avanço acima de 366 dias é recusado sem gravar; 366 dias e retrocesso de décadas gravam (DEV-061)', async () => {
     const refused = store(at('2026-11-25', 2));
-    await expect(new SimulationClockService(refused).change(access, 2, '2027-11-27', 'corr-0001')).rejects.toBeInstanceOf(ClockStepTooLargeError);
+    await expect(clock(refused).change(access, 2, '2027-11-27', 'corr-0001')).rejects.toBeInstanceOf(ClockStepTooLargeError);
     expect(refused.publish).not.toHaveBeenCalled();
     for (const date of ['2027-11-26', '2000-01-01']) {
       const s = store(at('2026-11-25', 2));
-      expect(await new SimulationClockService(s).change(access, 2, date, 'corr-0001')).toMatchObject({ date, revision: 3 });
+      expect(await clock(s).change(access, 2, date, 'corr-0001')).toMatchObject({ date, revision: 3 });
     }
   });
 
   it('o passo é conferido depois da revisão base: base antiga continua sendo conflito', async () => {
     const s = store(at('2026-11-25', 2));
-    await expect(new SimulationClockService(s).change(access, 1, '2099-12-31', 'corr-0001')).rejects.toBeInstanceOf(ClockConflictError);
+    await expect(clock(s).change(access, 1, '2099-12-31', 'corr-0001')).rejects.toBeInstanceOf(ClockConflictError);
   });
 
   it('base diferente da vigente é conflito antes de validar a data, sem gravar', async () => {
     const s = store(at('2026-11-25', 2));
     for (const base of [0, 1, 3]) {
-      await expect(new SimulationClockService(s).change(access, base, 'lixo', 'corr-0001')).rejects.toBeInstanceOf(ClockConflictError);
+      await expect(clock(s).change(access, base, 'lixo', 'corr-0001')).rejects.toBeInstanceOf(ClockConflictError);
     }
     expect(s.publish).not.toHaveBeenCalled();
   });
 
   it('data recusada não grava', async () => {
     const s = store(at('2026-11-25', 0));
-    await expect(new SimulationClockService(s).change(access, 0, '2027-02-30', 'corr-0001')).rejects.toBeInstanceOf(InvalidBusinessDateError);
+    await expect(clock(s).change(access, 0, '2027-02-30', 'corr-0001')).rejects.toBeInstanceOf(InvalidBusinessDateError);
     expect(s.publish).not.toHaveBeenCalled();
   });
 
   it('a mesma data vigente não grava e devolve o estado atual', async () => {
     const s = store(at('2026-11-25', 4));
-    expect(await new SimulationClockService(s).change(access, 4, '2026-11-25', 'corr-0001')).toMatchObject({ date: '2026-11-25', revision: 4 });
+    expect(await clock(s).change(access, 4, '2026-11-25', 'corr-0001')).toMatchObject({ date: '2026-11-25', revision: 4 });
     expect(s.publish).not.toHaveBeenCalled();
   });
 
@@ -85,7 +86,7 @@ describe('serviço do relógio simulado', () => {
     ['DENIED', ClockAccessLostError],
     ['ARCHIVED', ClockWorkspaceArchivedError],
   ])('resultado %s vira erro tipado', async (result, type) => {
-    await expect(new SimulationClockService(store(at('2026-11-25', 0), result)).change(access, 0, '2027-01-01', 'corr-0001')).rejects.toBeInstanceOf(type);
+    await expect(clock(store(at('2026-11-25', 0), result)).change(access, 0, '2027-01-01', 'corr-0001')).rejects.toBeInstanceOf(type);
   });
 });
 
