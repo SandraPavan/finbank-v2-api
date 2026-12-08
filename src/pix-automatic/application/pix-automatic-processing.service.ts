@@ -9,6 +9,16 @@ import { occurrenceVariant } from './occurrence-planning.js';
 import { PixAutomaticAuthorizationError } from './pix-automatic-authorization.service.js';
 import type { SyncCounts } from './pix-automatic-occurrence.service.js';
 
+const EXECUTION_VARIANT = 'd-f0c0324afc6aa62e';
+
+/**
+ * Consulta da variante educacional da execução pelo ciclo do worker (DEV-082): uma vez por turma por ciclo, antes das
+ * execuções, com a turma do ciclo. O executor só recebe o sinal.
+ */
+function executionVariant(defects: DefectSwitch, workspaceId: string): Promise<boolean> {
+  return defects.isActive({ workspaceId }, 'PIX_AUTOMATIC_OCCURRENCE_EXECUTE', EXECUTION_VARIANT);
+}
+
 /** Pedido de ciclo imediato registrado pela varredura do facilitador (D50). */
 export interface WakeRequest {
   readonly workspaceId: string;
@@ -51,9 +61,12 @@ export interface PixAutomaticProcessingStore {
 export const EXECUTION_OUTCOMES = ['COMPLETED', 'REJECTED', 'HELD', 'NOT_DUE', 'STALE', 'RETRY_SCHEDULED', 'SUSPENDED'] as const;
 export type ExecutionOutcome = (typeof EXECUTION_OUTCOMES)[number];
 
-/** Quem conclui uma reivindicação: a transação de compromisso, pelo PaymentExecution (D51). */
+/**
+ * Quem conclui uma reivindicação: a transação de compromisso, pelo PaymentExecution (D51). `variant` só muda o que o
+ * executor anota na telemetria, nunca o compromisso (DEV-082).
+ */
 export interface ClaimExecutor {
-  execute(claim: Claim, correlationId: string): Promise<ExecutionOutcome>;
+  execute(claim: Claim, correlationId: string, variant?: boolean): Promise<ExecutionOutcome>;
 }
 
 export type OutcomeCounts = Readonly<Record<ExecutionOutcome, number>>;
@@ -112,9 +125,10 @@ export class PixAutomaticProcessingService {
       }
       const outcomes: Record<ExecutionOutcome, number> = { COMPLETED: 0, REJECTED: 0, HELD: 0, NOT_DUE: 0, STALE: 0, RETRY_SCHEDULED: 0, SUSPENDED: 0 };
       let failed = 0;
+      const variant = claims.length > 0 && (await executionVariant(this.defects, workspaceId));
       for (const claim of claims) {
         try {
-          outcomes[await this.executor.execute(claim, correlationId)] += 1;
+          outcomes[await this.executor.execute(claim, correlationId, variant)] += 1;
         } catch {
           // Falha que nem o registro da falha técnica conseguiu gravar: a transação foi desfeita e ela continua DUE; o
           // lease vence e outra tentativa a pega. As demais seguem.

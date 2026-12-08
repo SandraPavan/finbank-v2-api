@@ -43,6 +43,7 @@ export const OPERATION_KEYS: readonly string[] = Object.freeze([
   'PIX_AUTOMATIC_OCCURRENCE_LIST',
   'PIX_AUTOMATIC_OCCURRENCE_ADJUST',
   'PIX_AUTOMATIC_OCCURRENCE_SYNC',
+  'PIX_AUTOMATIC_OCCURRENCE_EXECUTE',
 ]);
 
 export interface DefectDefinition {
@@ -137,7 +138,7 @@ export function validateCatalog(catalog: DefectCatalog): DefectCatalog {
 
 export const DEFECT_CATALOG: DefectCatalog = validateCatalog(
   Object.freeze({
-    version: '2026.12.5',
+    version: '2026.12.6',
     operations: OPERATION_KEYS,
     defects: Object.freeze([
       Object.freeze({
@@ -196,6 +197,13 @@ export const DEFECT_CATALOG: DefectCatalog = validateCatalog(
         operations: Object.freeze(['PIX_AUTOMATIC_OCCURRENCE_SYNC']),
         incompatibleWith: Object.freeze([]),
       }),
+      Object.freeze({
+        id: 'd-f0c0324afc6aa62e',
+        affectsSecurity: false,
+        allowedEnvironments: Object.freeze(['ISOLATED'] as const),
+        operations: Object.freeze(['PIX_AUTOMATIC_OCCURRENCE_EXECUTE']),
+        incompatibleWith: Object.freeze([]),
+      }),
     ]),
     labPresets: Object.freeze([
       Object.freeze({ codeHash: 'fae77587f1fbe880705176b066c6302ed3ba51d0209b9a0e7196e76197fdc5c1', defectIds: Object.freeze(['d-d876d8d6b828d035']) }),
@@ -203,6 +211,7 @@ export const DEFECT_CATALOG: DefectCatalog = validateCatalog(
       Object.freeze({ codeHash: 'd5cb9daf7e525664837328c51bb3a28f6fa1b4ea4a3fc68763adf817816d3864', defectIds: Object.freeze(['d-75453d24587b961c', 'd-dcd4090f3d2d86d3']) }),
       Object.freeze({ codeHash: '355e75be090eabb849acf9789198cdce00e9d60de117c2265043de80c7a851f6', defectIds: Object.freeze(['d-7b8017ebf8b60cc1', 'd-990993b4866779d5']) }),
       Object.freeze({ codeHash: '21ebb1c3c1ae154edd2183b53685f130e53647174a3f20ac1f54477a3e598144', defectIds: Object.freeze(['d-d05e98233abc8297']) }),
+      Object.freeze({ codeHash: '8b10432dc0cda0740278e3a67e48be3d52d1ec82178b157f3a0f4081721c48f2', defectIds: Object.freeze(['d-f0c0324afc6aa62e']) }),
     ]),
   }),
 );

@@ -169,6 +169,22 @@ describe('PixAutomaticProcessingService.runCycle', () => {
       { workspaceId: WS_B, correlationId: 'corr-b-001' },
     ]);
   });
+
+  it('etapa de execução: uma consulta por turma com reivindicações, resposta repassada a cada execução da turma', async () => {
+    const f = fake({ active: [WS_A, WS_B, WS_C], claim: (ws) => (ws === WS_C ? [] : [claimOf(ws, 1), claimOf(ws, 2)]) });
+    const consults: [string, string][] = [];
+    const defects = {
+      isActive: (scope: { readonly workspaceId: string }, operation: string) => {
+        consults.push([scope.workspaceId, operation]);
+        return Promise.resolve(operation === 'PIX_AUTOMATIC_OCCURRENCE_EXECUTE' && scope.workspaceId === WS_B);
+      },
+    };
+    const seen: [string, boolean | undefined][] = [];
+    const executor: ClaimExecutor = { execute: (claim, _correlationId, variant) => (seen.push([claim.workspaceId, variant]), Promise.resolve('NOT_DUE')) };
+    await new PixAutomaticProcessingService(f.store, executor, REQUEST, defects).runCycle(null, 'corr-cycle-7');
+    expect(consults.filter(([, operation]) => operation === 'PIX_AUTOMATIC_OCCURRENCE_EXECUTE').map(([ws]) => ws)).toEqual([WS_A, WS_B]);
+    expect(seen).toEqual([[WS_A, false], [WS_A, false], [WS_B, true], [WS_B, true]]);
+  });
 });
 
 describe('PixAutomaticSchedulerService', () => {

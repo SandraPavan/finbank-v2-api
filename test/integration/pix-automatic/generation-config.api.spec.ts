@@ -150,7 +150,8 @@ describe('geração das competências com a configuração educacional (PostgreS
       },
     });
     expect(await workerCycle(c, failing)).toBe('DONE');
-    expect(reads).toBe(1);
+    // Uma leitura por etapa consultada no ciclo da turma: a geração e, com reivindicações, a execução (DEV-082).
+    expect(reads).toBe(2);
     expect(await generated(id)).toEqual(FROM_JANUARY);
   });
 });

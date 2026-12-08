@@ -87,7 +87,7 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
     this.lockTimeout = `${String(options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS)}ms`;
   }
 
-  execute(claim: Claim, correlationId: string): Promise<ExecutionOutcome> {
+  execute(claim: Claim, correlationId: string, variant = false): Promise<ExecutionOutcome> {
     return inSpan('pix.automatic.execute', async () => {
       let result: Result;
       try {
@@ -99,7 +99,8 @@ export class PrismaPixAutomaticExecutor implements ClaimExecutor {
         countPersistenceFailure(failure);
         result = await this.guard(() => this.client.$transaction((tx) => this.recordFailure(tx, claim, failure, correlationId), TRANSACTION));
       }
-      markOutcome({ result: result.outcome, code: result.reason ?? null, workspaceId: claim.workspaceId, correlationId, ...(result.operationId === undefined ? {} : { operationId: result.operationId }) });
+      // Variante educacional decidida pelo caso de uso do ciclo (DEV-082): afeta só a anotação, nunca o compromisso.
+      markOutcome({ result: result.outcome, code: result.reason ?? null, workspaceId: claim.workspaceId, ...(variant ? {} : { correlationId }), ...(result.operationId === undefined ? {} : { operationId: result.operationId }) });
       // Métricas (DEV-063): resultado já confirmado (fora da transação), sem turma nem ocorrência.
       countPixAutomaticExecution(result.outcome, result.reason ?? null);
       if (result.outcome === 'HELD') {
