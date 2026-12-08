@@ -89,7 +89,11 @@ describe('crédito educacional por HTTP (PactumJS, PostgreSQL real)', () => {
     expect(Math.abs(record.createdAt.getTime() - started)).toBeLessThan(60_000);
     const audits = await h.db.client.auditRecord.findMany({ where: { workspaceId: ws(), operation: 'EDUCATIONAL_CREDIT' } });
     expect(audits).toMatchObject([{ actorIdentityId: f.id, resourceType: 'EDUCATIONAL_CREDIT', resourceId: record.id }]);
-    expect(JSON.stringify(audits)).not.toMatch(/Saldo inicial|150/);
+    expect(JSON.stringify(audits)).not.toContain('Saldo inicial');
+    // O valor não pode aparecer em nenhum campo; identificadores aleatórios e o instante ficam fora da busca.
+    const fields = audits.map(({ id: _id, occurredAt: _at, actorIdentityId: _actor, workspaceId: _ws, resourceId: _resource, correlationId: _corr, ...rest }) => rest);
+    expect(Object.keys(fields[0] ?? {}).length).toBeGreaterThan(0);
+    expect(JSON.stringify(fields)).not.toMatch(/150|15000/);
     const report = await new ReconciliationService(new PrismaReconciliationReader(h.app.client)).reconcile(ws());
     expect(report).toMatchObject({ consistent: true, operationCount: 1 });
   });
