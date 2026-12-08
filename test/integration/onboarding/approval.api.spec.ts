@@ -104,7 +104,11 @@ describe('aprovação do onboarding (PactumJS, PostgreSQL real)', () => {
         resourceType: 'ONBOARDING_REQUEST', resourceId: reply.body['requestId'], result: 'CHANGED',
       },
     ]);
-    expect(JSON.stringify(records)).not.toMatch(new RegExp(`52998224725|${sent.email}|98765|Ana`, 'i'));
+    // Dados pessoais em nenhum campo; identificadores aleatórios e o instante ficam fora da busca (um UUID pode conter
+    // os dígitos procurados).
+    const fields = records.map(({ id: _id, occurredAt: _at, actorIdentityId: _actor, workspaceId: _ws, resourceId: _resource, correlationId: _corr, ...rest }) => rest);
+    expect(Object.keys(fields[0] ?? {}).length).toBeGreaterThan(0);
+    expect(JSON.stringify(fields)).not.toMatch(new RegExp(`52998224725|${sent.email}|98765|Ana`, 'i'));
   });
 
   it('a reconciliação do workspace continua consistente com a conta nova', async () => {
