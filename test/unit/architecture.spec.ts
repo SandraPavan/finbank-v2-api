@@ -468,7 +468,8 @@ describe('arquitetura do onboarding', () => {
 
   it('não escreve saldos, contas, workspaces nem vínculos administrativos, nem registra logs; só a raiz o compõe', () => {
     for (const file of module) {
-      // A conta do cliente é aberta pelo adaptador do PaymentExecution, na transação da aprovação.
+      // A conta do cliente é aberta pelo adaptador do PaymentExecution, na transação da aprovação; a variante educacional
+      // da aprovação automática credita pelo mesmo adaptador, nessa transação.
       const deps = imports(file.text).filter((s) => !(file.path === 'onboarding/adapters/prisma-onboarding.store.ts' && s === '../../payment-execution/adapters/prisma-payment-execution.store.js'));
       const outside = deps.filter((s) => !/\/education\/application\/defect-switch\.js$/.test(s));
       expect(outside.join(' '), file.path).not.toMatch(/\/(payment-execution|reconciliation|education|administration)\//);
@@ -495,7 +496,7 @@ describe('abertura de conta do cliente', () => {
     ]);
     const uses = users.flatMap((f) => [...f.text.matchAll(/import \{([^}]+)\} from '[^']*payment-execution\/adapters[^']*'/g)].map((m) => m[1]?.trim()));
     expect(uses.flatMap((u) => (u ?? '').split(',').map((x) => x.trim())).sort()).toEqual([
-      'changeAccountStatus', 'creditWithin', 'creditWithin', 'ensureContraAccount', 'ensureContraAccount', 'openCustomerAccount', 'openCustomerAccount',
+      'changeAccountStatus', 'creditWithin', 'creditWithin', 'creditWithin', 'ensureContraAccount', 'ensureContraAccount', 'ensureContraAccount', 'openCustomerAccount', 'openCustomerAccount',
       'operationExistsWithin', 'readAccountEntries', 'readCustomerAccount', 'readCustomerAccount', 'transferWithin', 'transferWithin',
     ]);
   });

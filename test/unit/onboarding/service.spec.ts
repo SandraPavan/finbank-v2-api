@@ -35,6 +35,7 @@ function setup(options: {
     invalidAttempt: () => new Invalid(),
     hasher: { hash: vi.fn().mockResolvedValue('hash-argon2') },
     defects: { isActive: vi.fn().mockResolvedValue(false) },
+    creditLimits: { maxPerOperationCents: 100_000n, maxPerAccountCents: 1_000_000n },
   };
   return { deps, service: new OnboardingService(deps as unknown as OnboardingDependencies) };
 }
@@ -54,7 +55,7 @@ describe('serviço de onboarding', () => {
     const { statusCredentialHash, ...rest } = stored;
     expect(rest).toEqual({
       workspaceId: WS, name: DRAFT.name, cpf: DRAFT.cpf, birthDate: DRAFT.birthDate, email: DRAFT.email, phone: DRAFT.phone,
-      passwordHash: 'hash-argon2', businessDate: '2026-11-27', clockRevision: 3,
+      passwordHash: 'hash-argon2', businessDate: '2026-11-27', clockRevision: 3, openingCredit: null,
     });
     expect(statusCredentialHash).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(stored)).not.toContain(DRAFT.password);
@@ -76,6 +77,20 @@ describe('serviço de onboarding', () => {
     expect(scope).toEqual({ workspaceId: WS });
     expect(operation).toBe('ACCOUNT_OPENING_REQUEST');
     expect(DEFECT_CATALOG.defects.map((d) => d.id)).toContain(id);
+  });
+
+  it('aceita a solicitação: consulta também a aprovação na turma resolvida pelo alias; com o padrão, nada além da abertura', async () => {
+    const { deps, service } = setup();
+    await service.submit(DRAFT, 'corr-0001');
+    const calls = deps.defects.isActive.mock.calls as [{ workspaceId: string }, string, string][];
+    expect(calls.map(([scope, operation]) => [scope, operation])).toEqual([
+      [{ workspaceId: WS }, 'ACCOUNT_OPENING_REQUEST'],
+      [{ workspaceId: WS }, 'ACCOUNT_OPENING_REQUEST'],
+    ]);
+    const ids = DEFECT_CATALOG.defects.map((d) => d.id);
+    expect(calls.every(([, , id]) => ids.includes(id))).toBe(true);
+    expect(new Set(calls.map(([, , id]) => id)).size).toBe(2);
+    expect((deps.store.insert.mock.calls[0] as [Record<string, unknown>])[0]['openingCredit']).toBeNull();
   });
 
   it('turma inexistente ou arquivada não consulta a configuração educacional', async () => {

@@ -63,7 +63,8 @@ describe('onboarding (PactumJS, PostgreSQL real)', () => {
 
   beforeAll(async () => {
     h = await authHarness();
-    server = await startApp({ COOKIE_TRANSPORT: 'local-http', LOGIN_MAX_ATTEMPTS: '3' });
+    // Ambiente que permite todo o catálogo: a configuração de outra turma pode ligar qualquer variante.
+    server = await startApp({ COOKIE_TRANSPORT: 'local-http', LOGIN_MAX_ATTEMPTS: '3', FINBANK_ENVIRONMENT: 'ISOLATED' });
   });
 
   beforeEach(async () => {
@@ -96,6 +97,26 @@ describe('onboarding (PactumJS, PostgreSQL real)', () => {
     await choose(ws, { mode: 'STUDENT', preset: { kind: 'NONE' } });
     problem(await submit(body(ws, { birthDate: '2012-06-16' })), 422, 'ONBOARDING_UNDERAGE');
     expect(await requests(ws)).toHaveLength(0);
+  });
+
+  it('aprovação automática abre a conta com saldo zero e sem operação, com configuração de outra turma e depois de voltar ao padrão', async () => {
+    const other = await workspace();
+    const flags = (p: Person) => `/facilitator/workspaces/${p.workspaceId}/flags`;
+    const choose = async (p: Person, configuration: unknown) => {
+      const base = (await desk.api('GET', flags(p))).body['revision'];
+      expect((await desk.api('PATCH', flags(p), { baseRevision: base, configuration })).status).toBe(200);
+    };
+    const opened = async (p: Person) => {
+      expect((await submit(body(p))).body['status']).toBe('APPROVED');
+      const accounts = await h.db.client.account.findMany({ where: { workspaceId: p.workspaceId ?? '' }, select: { kind: true, balanceCents: true } });
+      expect(accounts).toEqual([{ kind: 'STANDARD', balanceCents: 0n }]);
+      expect(await h.db.client.paymentOperation.count({ where: { workspaceId: p.workspaceId ?? '' } })).toBe(0);
+      expect(await h.db.client.ledgerEntry.count({ where: { workspaceId: p.workspaceId ?? '' } })).toBe(0);
+    };
+    await choose(ws, { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) });
+    await opened(other);
+    await choose(ws, { mode: 'STUDENT', preset: { kind: 'NONE' } });
+    await opened(ws);
   });
 
   it('solicitação válida é aprovada e gravada normalizada, com hash Argon2id, data simulada, revisão e instante real', async () => {

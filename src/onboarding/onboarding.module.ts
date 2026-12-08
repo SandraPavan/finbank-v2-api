@@ -19,8 +19,8 @@ import { OnboardingController } from './http/onboarding.controller.js';
 /** Solicitação de abertura: validações, inscrição, idade pela data simulada e gravação PENDING. */
 @Module({})
 export class OnboardingModule {
-  /** `authentication` fornece o contexto de pré-autenticação; os limites são os do login. */
-  static forRoot(authentication: DynamicModule, options: { loginLimits: LoginLimits }): DynamicModule {
+  /** `authentication` fornece o contexto de pré-autenticação; os limites são os do login e os do crédito educacional. */
+  static forRoot(authentication: DynamicModule, options: { loginLimits: LoginLimits; educationalCredit: { maxPerOperationCents: bigint; maxPerAccountCents: bigint } }): DynamicModule {
     return {
       module: OnboardingModule,
       imports: [authentication, EnrollmentModule, SimulationClockModule],
@@ -37,6 +37,7 @@ export class OnboardingModule {
               invalidAttempt: () => new AuthenticationError('INVALID_CREDENTIALS'),
               hasher: new Argon2PasswordHasher(),
               defects,
+              creditLimits: options.educationalCredit,
             }),
           inject: [PrismaService, EnrollmentService, SimulationClockService, DEFECT_SWITCH],
         },

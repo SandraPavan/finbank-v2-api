@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BrCodeError, encodeStaticBrCode } from '../../../src/br-code/domain/br-code.js';
 import type { DefectSwitch } from '../../../src/education/application/defect-switch.js';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import type { WorkspaceAccess } from '../../../src/identity/domain/workspace-access.js';
 import { PixPaymentService, type PixPaymentStore, type StoredPayment } from '../../../src/pix-payment/application/pix-payment.service.js';
 import { InvalidPixPaymentRequestError, parsePaymentConfirmation, paymentFingerprint, paymentOperationKey } from '../../../src/pix-payment/domain/pix-payment.js';
@@ -89,10 +90,28 @@ describe('confirmação por BR Code no serviço', () => {
     expect(s.confirm.mock.calls[2]?.[1].fingerprint).toBe(first?.fingerprint);
   });
 
-  it('confirmação por código não consulta a configuração educacional', async () => {
+  it('código com valor: consulta a configuração educacional da turma do acesso na confirmação; com o padrão, vale o valor do pagador', async () => {
+    const s = store();
     const defects = defectsOff();
-    await new PixPaymentService(store(), defects).confirm(access, 'chave-0001', { modality: 'PIX_QR_STATIC', payload: CODE, amount: '149.99', keyRef: KEY_REF }, 'corr');
+    await new PixPaymentService(s, defects).confirm(access, 'chave-0001', { modality: 'PIX_QR_STATIC', payload: CODE, amount: '149.99', keyRef: KEY_REF }, 'corr');
+    const calls = defects.isActive.mock.calls as [{ workspaceId: string }, string, string][];
+    expect(calls.map(([scope, operation]) => [scope, operation])).toEqual([[{ workspaceId: WS }, 'PIX_PAYMENT_CONFIRM']]);
+    expect(DEFECT_CATALOG.defects.map((d) => d.id)).toContain(calls[0]?.[2]);
+    expect(s.confirm.mock.calls[0]?.[1].request.amountCents).toBe(14_999n);
+  });
+
+  it('código sem valor não consulta a configuração educacional', async () => {
+    const defects = defectsOff();
+    const open = encodeStaticBrCode({ key: CPF, amountCents: null, merchantName: 'SEM VALOR' });
+    await new PixPaymentService(store(), defects).confirm(access, 'chave-0001', { modality: 'PIX_COPY_PASTE', payload: open, amount: '12.00', keyRef: KEY_REF }, 'corr');
     expect(defects.isActive).not.toHaveBeenCalled();
+  });
+
+  it('falha na consulta da configuração educacional: o pagamento não é registrado', async () => {
+    const s = store();
+    const defects = { isActive: vi.fn<DefectSwitch['isActive']>().mockRejectedValue(new Error('indisponível')) };
+    await expect(new PixPaymentService(s, defects).confirm(access, 'chave-0001', { modality: 'PIX_QR_STATIC', payload: CODE, amount: '149.99', keyRef: KEY_REF }, 'corr')).rejects.toThrow();
+    expect(s.confirm).not.toHaveBeenCalled();
   });
 
   it('código inválido ou não suportado: erro tipado antes do banco; chave sem tipo no FinBank: 404', async () => {

@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.js';
 import { insertAudit } from '../../audit/adapters/insert-audit.js';
 import type { AuditActor } from '../../audit/domain/audit.js';
 import { IdentityError } from '../../identity/domain/errors.js';
 import type { WorkspaceAccess } from '../../identity/domain/workspace-access.js';
-import { openCustomerAccount } from '../../payment-execution/adapters/prisma-payment-execution.store.js';
+import { creditWithin, ensureContraAccount, openCustomerAccount } from '../../payment-execution/adapters/prisma-payment-execution.store.js';
 import { databaseErrorCode } from '../../persistence/database-errors.js';
 import { lockFacilitatorUse } from '../../persistence/facilitator-locks.js';
 import { lockWorkspaceUse } from '../../persistence/workspace-locks.js';
@@ -77,8 +78,8 @@ async function facilitatorLinked(tx: Tx, access: WorkspaceAccess): Promise<boole
   return allowed.length === 1;
 }
 
-/** Aprovação: cliente ativo, senha da solicitação, conta comum de saldo zero e vínculo. Devolve o cliente. */
-async function createCustomer(tx: Tx, workspaceId: string, email: string, passwordHash: string): Promise<string> {
+/** Aprovação: cliente ativo, senha da solicitação, conta comum de saldo zero e vínculo. Devolve o cliente e a conta. */
+async function createCustomer(tx: Tx, workspaceId: string, email: string, passwordHash: string): Promise<{ identityId: string; accountId: string }> {
   const [identity] = await tx.$queryRaw<{ id: string }[]>`
     INSERT INTO "user_identity" ("status", "profile", "email", "workspace_id")
     VALUES ('ACTIVE', 'CUSTOMER', ${email}, ${workspaceId}::uuid)
@@ -90,7 +91,7 @@ async function createCustomer(tx: Tx, workspaceId: string, email: string, passwo
   await tx.$executeRaw`
     INSERT INTO "customer_account" ("identity_id", "workspace_id", "account_id")
     VALUES (${identityId}::uuid, ${workspaceId}::uuid, ${accountId}::uuid)`;
-  return identityId;
+  return { identityId, accountId };
 }
 
 async function auditDecision(tx: Tx, actor: AuditActor, workspaceId: string, requestId: string, decision: OnboardingDecision, correlationId: string): Promise<void> {
@@ -148,7 +149,7 @@ export class PrismaOnboardingStore implements OnboardingStore, OnboardingAdminis
             return { kind: 'PENDING', requestId: required(row?.id), statusCredentialExpiresAt: row?.expiresAt ?? new Date(0) };
           }
           // Aprovação simulada automática: cliente, senha, conta e vínculo, tudo ou nada.
-          const identityId = await createCustomer(tx, request.workspaceId, request.email, request.passwordHash);
+          const { identityId, accountId } = await createCustomer(tx, request.workspaceId, request.email, request.passwordHash);
           const [row] = await tx.$queryRaw<{ id: string }[]>`
             INSERT INTO "onboarding_request"
               ("workspace_id", "status", "name", "cpf", "birth_date", "email", "phone", "password_hash", "business_date", "clock_revision",
@@ -159,6 +160,16 @@ export class PrismaOnboardingStore implements OnboardingStore, OnboardingAdminis
             RETURNING "id"::text AS "id"`;
           const requestId = required(row?.id);
           await auditDecision(tx, { type: 'SYSTEM' }, request.workspaceId, requestId, 'APPROVED', correlationId);
+          if (request.openingCredit !== null) {
+            await ensureContraAccount(tx, request.workspaceId);
+            await creditWithin(tx, {
+              workspaceId: request.workspaceId,
+              operationKey: createHash('sha256').update(`account-opening|${requestId}`, 'utf8').digest('hex'),
+              accountId,
+              amountCents: request.openingCredit.amountCents,
+              ceilingCents: request.openingCredit.ceilingCents,
+            });
+          }
           return { kind: 'APPROVED', requestId };
         }, TRANSACTION);
       } catch (error) {
@@ -285,7 +296,7 @@ export class PrismaOnboardingStore implements OnboardingStore, OnboardingAdminis
             if (taken?.taken === true) {
               return { kind: 'DUPLICATE' };
             }
-            const identityId = await createCustomer(tx, access.workspaceId, request.email, request.passwordHash);
+            const { identityId } = await createCustomer(tx, access.workspaceId, request.email, request.passwordHash);
             await tx.$executeRaw`
               UPDATE "onboarding_request" SET "status" = 'APPROVED', "identity_id" = ${identityId}::uuid, "decided_at" = clock_timestamp()
                WHERE "id" = ${requestId}::uuid`;

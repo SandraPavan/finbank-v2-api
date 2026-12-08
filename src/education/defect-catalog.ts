@@ -135,7 +135,7 @@ export function validateCatalog(catalog: DefectCatalog): DefectCatalog {
 
 export const DEFECT_CATALOG: DefectCatalog = validateCatalog(
   Object.freeze({
-    version: '2026.12.3',
+    version: '2026.12.4',
     operations: OPERATION_KEYS,
     defects: Object.freeze([
       Object.freeze({
@@ -173,11 +173,26 @@ export const DEFECT_CATALOG: DefectCatalog = validateCatalog(
         operations: Object.freeze(['BR_CODE_INTERPRET']),
         incompatibleWith: Object.freeze([]),
       }),
+      Object.freeze({
+        id: 'd-7b8017ebf8b60cc1',
+        affectsSecurity: false,
+        allowedEnvironments: Object.freeze(['ISOLATED'] as const),
+        operations: Object.freeze(['PIX_PAYMENT_CONFIRM']),
+        incompatibleWith: Object.freeze([]),
+      }),
+      Object.freeze({
+        id: 'd-990993b4866779d5',
+        affectsSecurity: false,
+        allowedEnvironments: Object.freeze(['ISOLATED'] as const),
+        operations: Object.freeze(['ACCOUNT_OPENING_REQUEST']),
+        incompatibleWith: Object.freeze([]),
+      }),
     ]),
     labPresets: Object.freeze([
       Object.freeze({ codeHash: 'fae77587f1fbe880705176b066c6302ed3ba51d0209b9a0e7196e76197fdc5c1', defectIds: Object.freeze(['d-d876d8d6b828d035']) }),
       Object.freeze({ codeHash: '1f9aa0fcb068fef923713ae6092e7cdd99574d8875b4c4f6750d1797f33b9d6a', defectIds: Object.freeze(['d-74c8226022445c5f', 'd-3e39234010e2b6c4']) }),
       Object.freeze({ codeHash: 'd5cb9daf7e525664837328c51bb3a28f6fa1b4ea4a3fc68763adf817816d3864', defectIds: Object.freeze(['d-75453d24587b961c', 'd-dcd4090f3d2d86d3']) }),
+      Object.freeze({ codeHash: '355e75be090eabb849acf9789198cdce00e9d60de117c2265043de80c7a851f6', defectIds: Object.freeze(['d-7b8017ebf8b60cc1', 'd-990993b4866779d5']) }),
     ]),
   }),
 );

@@ -194,17 +194,19 @@ describe('parseOperation', () => {
 
 describe('catálogo', () => {
   it('catálogo vigente: defeitos e presets válidos, versionado e congelado', () => {
-    expect(DEFECT_CATALOG.version).toBe('2026.12.3');
+    expect(DEFECT_CATALOG.version).toBe('2026.12.4');
     expect(DEFECT_CATALOG.operations).toBe(OPERATION_KEYS);
-    expect(DEFECT_CATALOG.defects).toHaveLength(5);
+    expect(DEFECT_CATALOG.defects).toHaveLength(7);
     for (const defect of DEFECT_CATALOG.defects) {
       expect(defect.id).toMatch(DEFECT_ID_PATTERN);
       expect(defect.affectsSecurity).toBe(false);
-      expect(defect.allowedEnvironments).toEqual(['ISOLATED', 'SHARED']);
+      expect([['ISOLATED', 'SHARED'], ['ISOLATED']]).toContainEqual([...defect.allowedEnvironments]);
       expect(defect.incompatibleWith).toEqual([]);
       expect(defect.operations.every((operation) => OPERATION_KEYS.includes(operation))).toBe(true);
     }
-    expect(DEFECT_CATALOG.labPresets).toHaveLength(3);
+    // Dois defeitos ficam restritos ao uso local.
+    expect(DEFECT_CATALOG.defects.filter((defect) => !defect.allowedEnvironments.includes('SHARED'))).toHaveLength(2);
+    expect(DEFECT_CATALOG.labPresets).toHaveLength(4);
     const ids = DEFECT_CATALOG.defects.map((defect) => defect.id);
     for (const preset of DEFECT_CATALOG.labPresets) {
       expect(preset.codeHash).toMatch(/^[0-9a-f]{64}$/);

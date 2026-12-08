@@ -39,7 +39,8 @@ describe('PIX por chave por HTTP (PactumJS, PostgreSQL real)', () => {
 
   beforeAll(async () => {
     h = await authHarness();
-    server = await startApp({ COOKIE_TRANSPORT: 'local-http' });
+    // Ambiente que permite todo o catálogo: a configuração de outra turma pode ligar qualquer variante.
+    server = await startApp({ COOKIE_TRANSPORT: 'local-http', FINBANK_ENVIRONMENT: 'ISOLATED' });
     kit = paymentKit(h);
   });
 

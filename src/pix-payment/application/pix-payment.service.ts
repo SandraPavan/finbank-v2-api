@@ -102,8 +102,9 @@ export class PixPaymentError extends Error {
   }
 }
 
-/** Variante educacional, ativa só pela configuração da turma (catálogo em src/education). */
+/** Variantes educacionais, ativas só pela configuração da turma (catálogo em src/education). */
 const KEY_PAYMENT_VARIANT = 'd-74c8226022445c5f';
+const CODE_PAYMENT_VARIANT = 'd-7b8017ebf8b60cc1';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -125,16 +126,16 @@ function view(payment: StoredPayment): PaymentView {
  * Pedido de confirmação na forma da transação do PIX por chave. Um BR Code é interpretado de novo (o codec é puro e a
  * resolução acontece na transação, L10); formato de chave sem tipo no FinBank é o mesmo 404 da interpretação.
  */
-function confirmationOf(confirmation: ReturnType<typeof parsePaymentConfirmation>): ConfirmationRequest {
+function confirmationOf(confirmation: ReturnType<typeof parsePaymentConfirmation>): { request: ConfirmationRequest; codeAmountCents: bigint | null } {
   if (confirmation.form === 'KEY') {
-    return confirmation.request;
+    return { request: confirmation.request, codeAmountCents: null };
   }
   const { modality, payload, amountCents, keyRef } = confirmation.request;
   const decoded = decodeStaticBrCode(payload);
   if (decoded.keyType === null) {
     throw new PixPaymentError('KEY_NOT_FOUND');
   }
-  return { keyType: decoded.keyType, key: decoded.key, amountCents, keyRef, modality };
+  return { request: { keyType: decoded.keyType, key: decoded.key, amountCents, keyRef, modality }, codeAmountCents: decoded.amountCents };
 }
 
 /** Chave como veio no corpo já validado, sem os espaços das pontas. */
@@ -151,6 +152,18 @@ export class PixPaymentService {
 
   private async variant(workspaceId: string, operation: 'PIX_PAYMENT_PREVIEW' | 'PIX_PAYMENT_CONFIRM'): Promise<boolean> {
     return this.defects.isActive({ workspaceId }, operation, KEY_PAYMENT_VARIANT);
+  }
+
+  /** Pedido efetivo da confirmação; as variantes só valem pela configuração da turma. */
+  private async requestOf(workspaceId: string, confirmation: ReturnType<typeof parsePaymentConfirmation>, body: unknown): Promise<ConfirmationRequest> {
+    if (confirmation.form === 'KEY' && (await this.variant(workspaceId, 'PIX_PAYMENT_CONFIRM'))) {
+      return enteredKey(confirmation.request, body);
+    }
+    const { request, codeAmountCents } = confirmationOf(confirmation);
+    if (codeAmountCents !== null && (await this.defects.isActive({ workspaceId }, 'PIX_PAYMENT_CONFIRM', CODE_PAYMENT_VARIANT))) {
+      return { ...request, amountCents: codeAmountCents };
+    }
+    return request;
   }
 
   async preview(access: WorkspaceAccess, body: unknown): Promise<PreviewView> {
@@ -174,8 +187,7 @@ export class PixPaymentService {
   async confirm(access: WorkspaceAccess, rawKey: unknown, body: unknown, correlationId: string): Promise<{ payment: PaymentView; replayed: boolean }> {
     const idempotencyKey = parsePaymentIdempotencyKey(rawKey);
     const confirmation = parsePaymentConfirmation(body);
-    const request =
-      confirmation.form === 'KEY' && (await this.variant(access.workspaceId, 'PIX_PAYMENT_CONFIRM')) ? enteredKey(confirmation.request, body) : confirmationOf(confirmation);
+    const request = await this.requestOf(access.workspaceId, confirmation, body);
     const result = await this.store.confirm(
       access,
       { request, idempotencyKey, fingerprint: paymentFingerprint(request), operationKey: paymentOperationKey(access.identityId, idempotencyKey) },

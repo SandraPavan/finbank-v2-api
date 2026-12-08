@@ -88,7 +88,8 @@ describe('BR Code estático por HTTP (PactumJS, PostgreSQL real)', () => {
     context.setGlobalContextManager(manager.enable());
     trace.setGlobalTracerProvider(provider);
     h = await authHarness();
-    server = await startApp({ COOKIE_TRANSPORT: 'local-http', LOG_LEVEL: 'info' });
+    // Ambiente que permite todo o catálogo: a configuração de outra turma pode ligar qualquer variante.
+    server = await startApp({ COOKIE_TRANSPORT: 'local-http', LOG_LEVEL: 'info', FINBANK_ENVIRONMENT: 'ISOLATED' });
     kit = paymentKit(h);
   });
 

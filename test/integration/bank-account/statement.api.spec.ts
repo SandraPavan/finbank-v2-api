@@ -102,7 +102,8 @@ describe('saldo e extrato (PactumJS, PostgreSQL real)', () => {
 
   beforeAll(async () => {
     h = await authHarness();
-    server = await startApp({ COOKIE_TRANSPORT: 'local-http' });
+    // Ambiente que permite todo o catálogo: a configuração de outra turma pode ligar qualquer variante.
+    server = await startApp({ COOKIE_TRANSPORT: 'local-http', FINBANK_ENVIRONMENT: 'ISOLATED' });
     pe = new PaymentExecutionService(new PrismaPaymentExecutionStore(h.app.client));
   });
 

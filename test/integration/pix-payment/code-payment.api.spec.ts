@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeStaticBrCode } from '../../../src/br-code/domain/br-code.js';
+import { DEFECT_CATALOG } from '../../../src/education/defect-catalog.js';
 import { Browser, type Reply, startApp } from '../authentication/http-support.js';
 import { type AuthHarness, authHarness, PASSWORD, type Person } from '../authentication/support.js';
 import { neighbour, openAccount, syntheticCpf, approvedRequest } from '../pix-key/support.js';
@@ -44,9 +45,21 @@ describe('pagamento por BR Code por HTTP (PactumJS, PostgreSQL real)', () => {
     return browser;
   }
 
+  async function facilitatorOf(workspaceId: string): Promise<Browser> {
+    const facilitator = await h.facilitator();
+    await h.db.client.workspaceMembership.create({ data: { workspaceId, identityId: facilitator.id, role: 'FACILITATOR', status: 'ACTIVE' } });
+    return signedIn(facilitator);
+  }
+  const choose = async (browser: Browser, workspaceId: string, configuration: unknown) => {
+    const flags = `/facilitator/workspaces/${workspaceId}/flags`;
+    const base = (await browser.api('GET', flags)).body['revision'];
+    expect((await browser.api('PATCH', flags, { baseRevision: base, configuration })).status).toBe(200);
+  };
+
   beforeAll(async () => {
     h = await authHarness();
-    server = await startApp({ COOKIE_TRANSPORT: 'local-http', LOG_LEVEL: 'info' });
+    // Ambiente que permite todo o catálogo: a configuração de outra turma pode ligar qualquer variante.
+    server = await startApp({ COOKIE_TRANSPORT: 'local-http', LOG_LEVEL: 'info', FINBANK_ENVIRONMENT: 'ISOLATED' });
     kit = paymentKit(h);
   });
 
@@ -252,5 +265,27 @@ describe('pagamento por BR Code por HTTP (PactumJS, PostgreSQL real)', () => {
     for (const secret of [payload, payload.slice(10, 50), s.key.value, 'Pessoa Ficticia', 'NOME NO CODIGO', '987.65', '123.45', s.payee.person.email]) {
       expect(text, secret).not.toContain(secret);
     }
+  });
+
+  describe('configuração educacional', () => {
+    it('código com valor pago com outro valor: vale o do pagador com configuração de outra turma; voltar ao padrão vale na operação seguinte', async () => {
+      const all = { mode: 'CONTROLLED', enabledDefectIds: DEFECT_CATALOG.defects.map((d) => d.id) };
+      const other = await kit.scenario();
+      expect(other.workspaceId).not.toBe(s.workspaceId);
+      await choose(await facilitatorOf(other.workspaceId), other.workspaceId, all);
+      const payload = code(15_000n);
+      const payEdited = async () => {
+        const reply = await pay({ modality: 'PIX_COPY_PASTE', payload, amount: '12.34', keyRef: await reviewed(payload) });
+        expect(reply.body).toMatchObject({ status: 'COMPLETED', amount: '12.34' });
+        expect((await operationOf(reply.body['paymentId'] as string)).operation?.amountCents).toBe(1_234n);
+      };
+      await payEdited();
+
+      const desk = await facilitatorOf(s.workspaceId);
+      await choose(desk, s.workspaceId, all);
+      await choose(desk, s.workspaceId, { mode: 'STUDENT', preset: { kind: 'NONE' } });
+      await payEdited();
+      expect([await kit.balance(s.payer.accountId), await kit.balance(s.payee.accountId)]).toEqual([50_000n - 2_468n, 2_468n]);
+    });
   });
 });

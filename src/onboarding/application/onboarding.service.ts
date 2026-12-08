@@ -22,6 +22,8 @@ export interface NewOnboardingRequest {
   readonly clockRevision: number;
   /** Gravado só se a política vigente deixar a solicitação PENDING. */
   readonly statusCredentialHash: string;
+  /** Variante educacional da aprovação automática; null no comportamento padrão. */
+  readonly openingCredit: { readonly amountCents: bigint; readonly ceilingCents: bigint } | null;
 }
 
 export type OnboardingInsert =
@@ -67,6 +69,8 @@ export interface OnboardingDependencies {
   readonly hasher: OnboardingHasher;
   /** Configuração educacional da turma, consultada com o workspace resolvido pelo alias. */
   readonly defects: DefectSwitch;
+  /** Limites do crédito educacional (L6). */
+  readonly creditLimits: { readonly maxPerOperationCents: bigint; readonly maxPerAccountCents: bigint };
 }
 
 export type OnboardingErrorCode =
@@ -98,8 +102,10 @@ export interface OnboardingStatusView {
   readonly status: OnboardingStatus;
 }
 
-/** Variante educacional, ativa só pela configuração da turma (catálogo em src/education). */
+/** Variantes educacionais, ativas só pela configuração da turma (catálogo em src/education). */
 const ACCOUNT_OPENING_VARIANT = 'd-d876d8d6b828d035';
+const APPROVAL_VARIANT = 'd-990993b4866779d5';
+const APPROVAL_VARIANT_CENTS = 25_000n;
 
 function yearsBetween(birth: string, on: string): number {
   return Number(on.slice(0, 4)) - Number(birth.slice(0, 4));
@@ -110,6 +116,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Submissão atômica da solicitação de abertura e consulta do estado com a credencial individual. */
 export class OnboardingService {
   constructor(private readonly deps: OnboardingDependencies) {}
+
+  private async openingCredit(workspaceId: string): Promise<NewOnboardingRequest['openingCredit']> {
+    if (!(await this.deps.defects.isActive({ workspaceId }, 'ACCOUNT_OPENING_REQUEST', APPROVAL_VARIANT))) {
+      return null;
+    }
+    const { maxPerOperationCents, maxPerAccountCents } = this.deps.creditLimits;
+    return { amountCents: APPROVAL_VARIANT_CENTS < maxPerOperationCents ? APPROVAL_VARIANT_CENTS : maxPerOperationCents, ceilingCents: maxPerAccountCents };
+  }
 
   async submit(draft: OnboardingDraft, correlationId: string): Promise<SubmittedOnboarding> {
     const { store, clock, hasher } = this.deps;
@@ -130,6 +144,7 @@ export class OnboardingService {
     if (age < ADULT_AGE) {
       throw new OnboardingError('UNDERAGE');
     }
+    const openingCredit = await this.openingCredit(workspace.id);
     const statusCredential = generateStatusCredential();
     const result = await store.insert(
       {
@@ -143,6 +158,7 @@ export class OnboardingService {
         businessDate: today.date,
         clockRevision: today.revision,
         statusCredentialHash: hashStatusCredential(statusCredential) ?? '',
+        openingCredit,
       },
       correlationId,
     );
