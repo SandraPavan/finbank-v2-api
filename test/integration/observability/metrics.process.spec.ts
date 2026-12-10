@@ -97,10 +97,17 @@ describe('métricas da API no build real (processo filho, PostgreSQL real)', () 
     const receiver = new MetricsReceiver();
     const api = await startApi(await receiver.start());
     try {
-      // Processo (DEV-064): já no primeiro envio, antes de qualquer pedido, a memória e a CPU (sinal de vida).
+      // Processo (DEV-064) e zeros (DEV-086): já no primeiro envio, antes de qualquer pedido, a memória e a CPU (sinal de
+      // vida) e os contadores da API em zero, para a primeira operação já contar como aumento no Prometheus.
       expect(await until(() => receiver.bodies.length > 0, 25_000)).toBe(true);
-      expect(receiver.points(API).map((p) => p.name).sort()).toEqual(['finbank.process.cpu.time', 'finbank.process.memory']);
-      expect(receiver.points(API).every((p) => Object.keys(p.attributes).length === 0 && p.value > 0)).toBe(true);
+      const first = receiver.points(API);
+      const isProcess = (name: string) => name.startsWith('finbank.process.');
+      expect(first.filter((p) => isProcess(p.name)).map((p) => p.name).sort()).toEqual(['finbank.process.cpu.time', 'finbank.process.memory']);
+      expect(first.filter((p) => isProcess(p.name)).every((p) => Object.keys(p.attributes).length === 0 && p.value > 0)).toBe(true);
+      const zeros = first.filter((p) => !isProcess(p.name));
+      expect([...new Set(zeros.map((p) => p.name))].sort()).toEqual(['finbank.educational_credits', 'finbank.integrity.refusals', 'finbank.persistence.failures', 'finbank.pix.payments', 'finbank.workspace.preparations']);
+      expect(zeros.every((p) => p.value === 0)).toBe(true);
+      expect(zeros.filter((p) => p.name === 'finbank.pix.payments')).toHaveLength(21);
       const c = await kit.classroom();
       const desk = await kit.deskOf(c.workspaceId);
       const facilitator = new Browser(api.url);

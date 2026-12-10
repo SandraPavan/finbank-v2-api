@@ -264,6 +264,8 @@ describe('worker no build real (processo filho, PostgreSQL real)', () => {
       // Processo (DEV-064): memória e CPU sem atributos, sinal de vida do worker no dashboard.
       expect(receiver.points(WORKER, 'finbank.process.memory').map((p) => [p.attributes, p.value > 1_000_000])).toEqual([[{}, true]]);
       expect(receiver.points(WORKER, 'finbank.process.cpu.time').map((p) => [p.attributes, p.value > 0])).toEqual([[{}, true]]);
+      // Iniciado em zero na partida (DEV-086): o resultado que não ocorreu também é enviado.
+      expect(receiver.points(WORKER, 'finbank.outbox.deliveries').filter((p) => p.attributes['finbank.result'] === 'FAILED').map((p) => p.value)).toEqual([0]);
       const age = receiver.points(WORKER, 'finbank.worker.last_cycle_age')[0]?.value;
       expect(age !== undefined && age >= 0 && age < 60).toBe(true);
       const points = receiver.points(WORKER);

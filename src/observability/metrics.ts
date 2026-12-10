@@ -166,6 +166,57 @@ export function setBacklog(backlog: Readonly<Record<BacklogQueue, number>>): voi
   safely(() => instruments());
 }
 
+export type ZeroStart = 'API' | 'WORKER';
+type CounterName = keyof Instruments['counters'];
+type Zero = readonly [CounterName, Readonly<Record<string, string>>];
+
+// Listas fechadas repetidas aqui porque a observabilidade não importa a aplicação (teste de arquitetura); um teste de
+// unidade as compara com as do domínio.
+const MODALITIES = ['PIX_KEY', 'PIX_COPY_PASTE', 'PIX_QR_STATIC'];
+const PIX_REASONS = ['RECIPIENT_CHANGED', 'SELF_TRANSFER', 'RECIPIENT_UNAVAILABLE', 'PAYER_ACCOUNT_BLOCKED', 'INSUFFICIENT_FUNDS', 'INTEGRITY_HOLD'];
+const EXECUTION_REASONS = ['INSUFFICIENT_FUNDS', 'PAYER_ACCOUNT_BLOCKED', 'RECEIVER_ACCOUNT_BLOCKED', 'PAYER_UNAVAILABLE', 'RECEIVER_UNAVAILABLE'];
+const TRANSIENT_FAILURES = ['DATABASE_UNAVAILABLE', 'CONTENTION', 'TIMEOUT'];
+const FAILURES = [...TRANSIENT_FAILURES, 'INCONSISTENT_STATE', 'CONSTRAINT_VIOLATION', 'UNKNOWN'];
+
+const each = (name: CounterName, key: string, values: readonly string[], fixed: Readonly<Record<string, string>> = {}): Zero[] =>
+  values.map((value) => [name, { ...fixed, [key]: value }]);
+const executions = (result: string, reasons: readonly string[] = ['NONE']): Zero[] => each('finbank.pix_automatic.executions', 'finbank.reason', reasons, { 'finbank.result': result });
+
+/**
+ * Combinações que cada processo inicia em zero (DEV-086). Sem a amostra zero, a série nasce já na primeira operação e o
+ * Prometheus não vê aumento nela. Resultados raros de pedido inválido ficam de fora e nascem quando ocorrem.
+ */
+export const ZERO_START: Readonly<Record<ZeroStart, readonly Zero[]>> = {
+  API: [
+    ...MODALITIES.flatMap((modality): Zero[] => [
+      ['finbank.pix.payments', { 'finbank.result': 'COMPLETED', 'finbank.reason': 'NONE', 'finbank.modality': modality }],
+      ...each('finbank.pix.payments', 'finbank.reason', PIX_REASONS, { 'finbank.result': 'REJECTED', 'finbank.modality': modality }),
+    ]),
+    ...each('finbank.educational_credits', 'finbank.result', ['CREDITED', 'LIMIT', 'BLOCKED', 'INTEGRITY_HOLD', 'FAILED']),
+    ...each('finbank.workspace.preparations', 'finbank.result', ['PREPARED', 'RESET', 'FAILED']),
+    ...each('finbank.integrity.refusals', 'finbank.operation_type', ['PIX_PAYMENT', 'EDUCATIONAL_CREDIT']),
+    ...each('finbank.persistence.failures', 'finbank.failure_class', ['TEMPORARY_UNAVAILABLE']),
+  ],
+  WORKER: [
+    ...['COMPLETED', 'HELD', 'NOT_DUE', 'STALE'].flatMap((result) => executions(result)),
+    ...executions('REJECTED', EXECUTION_REASONS),
+    ...executions('RETRY_SCHEDULED', TRANSIENT_FAILURES),
+    ...executions('SUSPENDED', FAILURES),
+    ...each('finbank.outbox.deliveries', 'finbank.result', ['PROCESSED', 'RETRY_WAIT', 'FAILED']),
+    ...each('finbank.retries', 'finbank.kind', ['OCCURRENCE', 'OUTBOX']),
+    ...each('finbank.worker.cycles', 'finbank.result', ['DONE', 'FAILED']),
+    ...each('finbank.integrity.refusals', 'finbank.operation_type', ['PIX_AUTOMATIC']),
+    ...each('finbank.persistence.failures', 'finbank.failure_class', FAILURES),
+  ],
+};
+
+/** Inicia em zero os contadores do processo (chamado pelo preload depois de ligar o SDK). */
+export function startCounters(process: ZeroStart): void {
+  for (const [name, attributes] of ZERO_START[process]) {
+    safely(() => instruments().counters[name].add(0, clean(attributes)));
+  }
+}
+
 /** Registra os instrumentos logo na partida (chamado pelo preload depois de ligar o SDK): memória e CPU do processo
  * passam a ser enviados mesmo antes da primeira operação. */
 export function startProcessMetrics(): void {

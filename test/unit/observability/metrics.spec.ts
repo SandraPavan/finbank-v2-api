@@ -3,11 +3,16 @@
 import { metrics } from '@opentelemetry/api';
 import { AggregationTemporality, InMemoryMetricExporter, MeterProvider, type MetricData, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { PAYMENT_MODALITIES, PIX_PAYMENT_STATUSES, REJECTION_REASONS } from '../../../src/pix-payment/domain/pix-payment.js';
+import { DELIVERY_OUTCOMES } from '../../../src/notifications/application/outbox-delivery.service.js';
+import { EXECUTION_OUTCOMES } from '../../../src/pix-automatic/application/pix-automatic-processing.service.js';
+import { EXECUTION_REJECTIONS } from '../../../src/pix-automatic/domain/execution.js';
+import { FAILURE_CLASSES, isTransient } from '../../../src/shared/failure-class.js';
 import { InvalidConfigError, loadAppConfig, loadMetricExportConfig } from '../../../src/config/app-config.js';
 import { loadWorkerConfig } from '../../../src/config/worker-config.js';
 import {
   countEducationalCredit, countIntegrityRefusal, countOutboxDelivery, countPersistenceFailure, countPixAutomaticExecution, countPixPayment, countRetry,
-  countWorkerCycle, countWorkspacePreparation, INSTRUMENTS, METER_NAME, recordHttpRequest, setBacklog, startProcessMetrics,
+  countWorkerCycle, countWorkspacePreparation, INSTRUMENTS, METER_NAME, recordHttpRequest, setBacklog, startCounters, startProcessMetrics, type ZeroStart, ZERO_START,
 } from '../../../src/observability/metrics.js';
 import { metricViews } from '../../../src/start-telemetry.js';
 
@@ -106,6 +111,77 @@ describe('métricas com o SDK e as views do preload', () => {
     const all = await collected();
     expect(points(all, 'finbank.pix.payments').some((p) => p.attributes['finbank.reason'] === 'OTHER')).toBe(true);
     expect(points(all, 'finbank.http.server.request.duration').some((p) => p.attributes['http.response.status_class'] === '5xx' && p.attributes['http.route'] === 'unmatched')).toBe(true);
+  });
+});
+
+describe('contadores iniciados em zero (DEV-086)', () => {
+  type Combination = Readonly<Record<string, string>>;
+  const zeros = (process: ZeroStart, name: string): Combination[] => ZERO_START[process].filter(([counter]) => counter === name).map(([, attributes]) => attributes);
+  const results = (process: ZeroStart, name: string) => zeros(process, name).map((a) => a['finbank.result']);
+
+  async function exported(process: ZeroStart, after: () => void = () => undefined): Promise<MetricData[]> {
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const provider = new MeterProvider({ views: metricViews(), readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })] });
+    metrics.setGlobalMeterProvider(provider);
+    try {
+      startCounters(process);
+      after();
+      await provider.forceFlush();
+      return exporter.getMetrics().at(-1)?.scopeMetrics.flatMap((scope) => scope.metrics) ?? [];
+    } finally {
+      await provider.shutdown();
+      metrics.disable();
+    }
+  }
+
+  it.each(['API', 'WORKER'] as const)('%s: cada combinação declarada sai com zero, só com todos os atributos da lista', async (process) => {
+    // Fora os medidos do próprio processo: CPU, memória, idade do ciclo e filas.
+    const observed = ['finbank.process.cpu.time', 'finbank.process.memory', 'finbank.worker.last_cycle_age', 'finbank.backlog'];
+    const sums = (await exported(process)).filter((m) => !observed.includes(m.descriptor.name));
+    const points = sums.flatMap((m) => m.dataPoints.map((p) => ({ name: m.descriptor.name, attributes: { ...p.attributes }, value: p.value })));
+    expect(points).toHaveLength(ZERO_START[process].length);
+    expect(points).toEqual(expect.arrayContaining(ZERO_START[process].map(([name, attributes]) => ({ name, attributes, value: 0 }))));
+    for (const point of points) {
+      expect(Object.keys(point.attributes).sort(), point.name).toEqual([...INSTRUMENTS[point.name as keyof typeof INSTRUMENTS]].sort());
+    }
+  });
+
+  it('a primeira operação soma na série que já existe', async () => {
+    const all = await exported('API', () => countPixPayment('COMPLETED', null, 'PIX_KEY'));
+    const payments = all.filter((m) => m.descriptor.name === 'finbank.pix.payments').flatMap((m) => m.dataPoints.map((p) => ({ attributes: { ...p.attributes }, value: p.value })));
+    expect(payments).toHaveLength(zeros('API', 'finbank.pix.payments').length);
+    expect(payments.filter((p) => p.value === 1).map((p) => p.attributes)).toEqual([{ 'finbank.result': 'COMPLETED', 'finbank.reason': 'NONE', 'finbank.modality': 'PIX_KEY' }]);
+  });
+
+  it('as combinações seguem as listas do domínio', () => {
+    expect(PIX_PAYMENT_STATUSES).toEqual(['COMPLETED', 'REJECTED']);
+    expect(zeros('API', 'finbank.pix.payments')).toEqual(PAYMENT_MODALITIES.flatMap((modality) => [
+      { 'finbank.result': 'COMPLETED', 'finbank.reason': 'NONE', 'finbank.modality': modality },
+      ...REJECTION_REASONS.map((reason) => ({ 'finbank.result': 'REJECTED', 'finbank.reason': reason, 'finbank.modality': modality })),
+    ]));
+    const executions = zeros('WORKER', 'finbank.pix_automatic.executions');
+    const reasons = (result: string) => executions.filter((a) => a['finbank.result'] === result).map((a) => a['finbank.reason']);
+    expect([...new Set(executions.map((a) => a['finbank.result']))].sort()).toEqual([...EXECUTION_OUTCOMES].sort());
+    expect(reasons('REJECTED')).toEqual([...EXECUTION_REJECTIONS]);
+    expect(reasons('RETRY_SCHEDULED')).toEqual(FAILURE_CLASSES.filter((failure) => isTransient(failure)));
+    expect(reasons('SUSPENDED')).toEqual([...FAILURE_CLASSES]);
+    expect(results('WORKER', 'finbank.outbox.deliveries')).toEqual([...DELIVERY_OUTCOMES]);
+    expect(zeros('WORKER', 'finbank.persistence.failures').map((a) => a['finbank.failure_class'])).toEqual([...FAILURE_CLASSES]);
+  });
+
+  it('cada processo inicia só o que conta', () => {
+    const names = (process: ZeroStart) => new Set(ZERO_START[process].map(([name]) => name));
+    expect([...names('API')].sort()).toEqual(['finbank.educational_credits', 'finbank.integrity.refusals', 'finbank.persistence.failures', 'finbank.pix.payments', 'finbank.workspace.preparations']);
+    expect([...names('WORKER')].sort()).toEqual(['finbank.integrity.refusals', 'finbank.outbox.deliveries', 'finbank.persistence.failures', 'finbank.pix_automatic.executions', 'finbank.retries', 'finbank.worker.cycles']);
+  });
+
+  it('falha da telemetria não chega à partida', () => {
+    metrics.setGlobalMeterProvider({ getMeter: () => { throw new Error('medidor indisponível'); } });
+    try {
+      expect(() => startCounters('API')).not.toThrow();
+    } finally {
+      metrics.disable();
+    }
   });
 });
 

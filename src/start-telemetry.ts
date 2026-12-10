@@ -18,8 +18,8 @@ import { AggregationType, createAllowListAttributesProcessor, MeterProvider, Per
 import { BatchSpanProcessor, ParentBasedSampler, type SpanProcessor, TraceIdRatioBasedSampler, TracerProvider } from '@opentelemetry/sdk-trace';
 import { InvalidConfigError, loadLogExportConfig, loadMetricExportConfig, loadTraceConfig } from './config/app-config.js';
 import { FilteringSpanProcessor } from './observability/attribute-filter.js';
-import { JsonLog } from './observability/json-log.js';
-import { DURATION_BUCKETS, INSTRUMENTS, METER_NAME, startProcessMetrics } from './observability/metrics.js';
+import { JsonLog, WORKER_SERVICE } from './observability/json-log.js';
+import { DURATION_BUCKETS, INSTRUMENTS, METER_NAME, startCounters, startProcessMetrics } from './observability/metrics.js';
 import { otlpMirror, setLogMirror } from './observability/otlp-logs.js';
 
 /** Limite técnico do envio de um lote (não é meta operacional). */
@@ -77,6 +77,7 @@ function start(service: string): void {
   if (meters !== null) {
     metrics.setGlobalMeterProvider(meters);
     startProcessMetrics();
+    startCounters(service === WORKER_SERVICE ? 'WORKER' : 'API');
   }
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   propagation.setGlobalPropagator(new W3CTraceContextPropagator());
